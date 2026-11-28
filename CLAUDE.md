@@ -29,7 +29,8 @@ Topic files load on demand: a nested `CLAUDE.md` is read when you work on files 
 | History of what landed and finished initiatives | `docs/agents/project-history.md` |
 | Known follow-ups and deferred work | `docs/agents/known-follow-ups.md` |
 | Writing Linear issues (six sections, labels, placement, updating by comment) | `docs/agents/linear-issues.md` |
-| Architecture decisions | `docs/adr/` (0005 bounded contexts, 0006 choosing an outbound port, 0007 one-time secrets, 0008 design system on Serendie tokens, 0009 pydantic in the domain, 0010 pydantic in inbound ports, 0011 prefixed resource ids, 0012 policies on the catalog hierarchy, 0013 table metrics in the database and Prometheus, 0014 long-lived table references use the UUID, 0015 ids issued only by the domain, 0016 the Spark adapter writes Iceberg procedure calls, 0017 one image, a subcommand and a settings file per role, 0018 discovery rules and policies held by places) |
+| Architecture decisions | `docs/adr/` (0005 bounded contexts, 0006 choosing an outbound port, 0007 one-time secrets, 0008 design system on Serendie tokens, 0009 pydantic in the domain, 0010 pydantic in inbound ports, 0011 prefixed resource ids, 0012 policies on the catalog hierarchy, 0013 table metrics in the database and Prometheus, 0014 long-lived table references use the UUID, 0015 ids issued only by the domain, 0016 the Spark adapter writes Iceberg procedure calls, 0017 one image, a subcommand and a settings file per role, 0018 discovery rules and policies held by places, 0019 the catalog holds its scan record) |
+| Ubiquitous language per bounded context | `GLOSSARY-MAP.md` → `context/<name>/application/domain/model/GLOSSARY.md` |
 
 Keep this file to rules that apply everywhere; put topic rules in the topic file. When work lands, add a line to `docs/agents/project-history.md` and update the topic file it changes.
 
@@ -77,4 +78,4 @@ Five canonical roles as English Linear labels, default strings (`needs-triage`, 
 
 ### Domain docs
 
-`docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Multi-context: root `GLOSSARY-MAP.md` → one `GLOSSARY.md` per context in `context/<name>/application/domain/model/`; ADRs in `docs/adr/`. See `docs/agents/domain.md`.
