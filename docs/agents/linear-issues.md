@@ -1,6 +1,6 @@
 # Writing Linear issues
 
-Planned work for this project lives in Linear (team `KCL10`, issue keys `KCL-<n>`). The local `.scratch/` tracker in `issue-tracker.md` is for skills that publish markdown issues; when the user asks for a Linear issue, follow this file.
+Planned work for this project lives in Linear (team `KCL10`, issue keys `KCL-<n>`). Linear is the repo's only issue tracker. `issue-tracker.md` says how skills reach it, and this file says how to write every issue, whether a skill writes it or the user asks for it.
 
 ## Language and voice
 
@@ -21,8 +21,7 @@ Every issue description has exactly these six `##` sections, in this order:
 
 ## Labels, titles and placement
 
-- **Type label:** one of `Feature`, `Improvement`, `Bug`.
-- **`需要討論`:** add it when the direction is not decided yet. Prefix the title with `【需要討論】` and open the description with the quote line `> 這張 issue 先記錄，之後討論。`
+- **Labels:** one category label (`Bug` or `enhancement`) and one triage role label (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), as mapped in `triage-labels.md`. A new issue gets `needs-triage` unless its role is already known. Use `needs-info` when the direction is not decided yet. Don't apply the older `Feature`, `Improvement` or `需要討論` labels.
 - **Titles:** state the outcome in plain words (`Tables 頁面拿掉 Rule 欄`), not the implementation.
 - **Projects:** user-visible work joins a project and milestone by theme: `Console 一看就懂` (P-KCL-8), `Discovery policy` (P-KCL-7) and `表自己保持健康，不用人盯` (P-KCL-6). A cross-cutting design question that is not ready for a project stays in Backlog with no project.
 - **Status:** new issues start in `Backlog`.
