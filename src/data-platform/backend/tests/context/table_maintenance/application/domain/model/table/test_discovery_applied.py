@@ -52,3 +52,30 @@ def test_commit_only_is_not_a_full_save():
         TableManagementChange.DECISION_CHANGED,
     ):
         assert _applied(change, commit_moved=True).needs_full_save is True
+
+
+@pytest.mark.parametrize("change", [TableManagementChange.MANAGED, TableManagementChange.UNMANAGED])
+def test_a_management_change_never_sends_the_seen_change(change: TableManagementChange):
+    """A table whose management changed is sent its own notification, so the seen change is not sent."""
+    applied = _applied(change)
+    assert applied.sends_seen_change(TableChange.SEEN, managed=True) is False
+    assert applied.sends_seen_change(TableChange.UPDATED, managed=False) is False
+
+
+@pytest.mark.parametrize("change", [TableManagementChange.UNCHANGED, TableManagementChange.DECISION_CHANGED])
+def test_an_unmanaged_table_never_sends_the_seen_change(change: TableManagementChange):
+    """With no management change, a table that is not managed is sent nothing."""
+    assert _applied(change).sends_seen_change(TableChange.SEEN, managed=False) is False
+
+
+@pytest.mark.parametrize("change", [TableManagementChange.UNCHANGED, TableManagementChange.DECISION_CHANGED])
+def test_no_seen_change_is_never_sent(change: TableManagementChange):
+    """With no management change, a managed table is sent nothing when no seen change is given."""
+    assert _applied(change).sends_seen_change(None, managed=True) is False
+
+
+@pytest.mark.parametrize("change", [TableManagementChange.UNCHANGED, TableManagementChange.DECISION_CHANGED])
+@pytest.mark.parametrize("seen_change", [TableChange.SEEN, TableChange.UPDATED])
+def test_a_managed_unchanged_table_sends_the_seen_change(change: TableManagementChange, seen_change: TableChange):
+    """With no management change, a managed table given a seen change is sent it."""
+    assert _applied(change).sends_seen_change(seen_change, managed=True) is True

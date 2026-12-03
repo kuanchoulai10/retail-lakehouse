@@ -43,3 +43,11 @@ class DiscoveryApplied(ValueObject):
         if own is not None:
             return own
         return seen_change if managed else None
+
+    def sends_seen_change(self, seen_change: TableChange | None, *, managed: bool) -> bool:
+        """Return whether the runtime is sent ``seen_change`` itself, not a notification of a management change.
+
+        It is sent exactly when :meth:`notification` returns it: the management did not change
+        (a ``DECISION_CHANGED`` included), the table is ``managed`` and a ``seen_change`` is given.
+        """
+        return self.change.notification() is None and managed and seen_change is not None

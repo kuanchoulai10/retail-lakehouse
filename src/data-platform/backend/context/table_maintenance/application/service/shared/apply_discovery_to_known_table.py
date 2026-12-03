@@ -60,7 +60,7 @@ def apply_discovery_to_known_table(  # noqa: PLR0913
     notification = applied.notification(seen_change, managed=table.is_managed)
     if notification is not None:
         _send(table_change_gateway, table, notification)
-    notified = notification is not None and applied.change.notification() is None
+    notified = applied.sends_seen_change(seen_change, managed=table.is_managed)
     return KnownTableOutcome(renamed=applied.renamed, change=applied.change, notified=notified)
 
 
