@@ -13,11 +13,13 @@ from context.table_maintenance.application.port.outbound.table import (
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from context.table_maintenance.application.port.outbound.table import (
         ReadTableMetadataGatewayListInput,
         TableCommitPage,
         TableCommitSelection,
-        TableMetadataObservation,
+        TableObservation,
     )
 
 type _TableKey = tuple[str, str, str]
@@ -36,8 +38,8 @@ class FakeReadTableMetadataGateway(ReadTableMetadataGateway):
     def __init__(self) -> None:
         """Start with an empty catalog."""
         self.tables: dict[_TableKey, str] = {}
-        self.last_commits: dict[_TableKey, str] = {}
-        self.observations: dict[_TableKey, TableMetadataObservation] = {}
+        self.last_commits: dict[_TableKey, datetime] = {}
+        self.observations: dict[_TableKey, TableObservation] = {}
         self.commit_pages: dict[_TableKey, TableCommitPage] = {}
         self.calls: list[tuple[str, object]] = []
         self.catalogs: set[str] = set()
@@ -64,9 +66,9 @@ class FakeReadTableMetadataGateway(ReadTableMetadataGateway):
         table: str,
         table_uuid: str,
         *,
-        last_committed_at: str | None = None,
+        last_committed_at: datetime | None = None,
     ) -> None:
-        """Register a table, with the ISO time of its newest commit when it has one."""
+        """Register a table, with the time of its newest commit when it has one."""
         self.add_namespace(catalog, namespace)
         self.tables[(catalog, namespace, table)] = table_uuid
         if last_committed_at is None:
@@ -155,7 +157,7 @@ class FakeReadTableMetadataGateway(ReadTableMetadataGateway):
         last_commit = self.last_commits.get((ref.catalog, ref.namespace, ref.table))
         return TableMetadata(ref.catalog, ref.namespace, ref.table, uuid, last_committed_at=last_commit)
 
-    def observe_table(self, ref: TableMetadataRef) -> TableMetadataObservation | None:
+    def observe_table(self, ref: TableMetadataRef) -> TableObservation | None:
         """Return the registered observation or None."""
         self.calls.append(("observe_table", ref))
         self._check_table_readable(ref)

@@ -37,7 +37,11 @@ from context.table_maintenance.application.port.inbound.table import (
     ProcessTableHintUseCaseInput,
     SyncDiscoveredTablesUseCaseInput,
 )
-from context.table_maintenance.application.port.outbound.table import TableMetadataObservation
+from context.table_maintenance.application.port.outbound.table import (
+    PartitionSpecInfo,
+    PartitionStats,
+    TableObservation,
+)
 from context.table_maintenance.application.service.table import (
     ProcessTableHintService,
     SyncDiscoveredTablesService,
@@ -1341,19 +1345,23 @@ def test_table_hint_registers_a_new_table_no_policy_manages_as_unmanaged(hint, t
 
 
 def _busy_observation(uuid):
-    return TableMetadataObservation(
+    return TableObservation(
         table_uuid=uuid,
-        specs=[{"spec_id": 0, "fields": []}],
-        partitions=[
-            {
-                "spec_id": 0,
-                "values": [],
-                "data_file_count": 50,
-                "position_delete_file_count": 0,
-                "equality_delete_file_count": 0,
-                "total_data_file_size_bytes": 50 * 1024,
-            }
-        ],
+        properties={},
+        current_snapshot_id=None,
+        specs=(PartitionSpecInfo(spec_id=0, fields=()),),
+        partitions=(
+            PartitionStats(
+                spec_id=0,
+                values=(),
+                data_file_count=50,
+                position_delete_file_count=0,
+                equality_delete_file_count=0,
+                total_data_file_size_bytes=50 * 1024,
+            ),
+        ),
+        manifests=(),
+        snapshots=(),
     )
 
 

@@ -24,8 +24,8 @@ from context.table_maintenance.application.port.outbound.table import (
     TableCommitPage,
     TableCommitSelection,
     TableMetadata,
-    TableMetadataObservation,
     TableMetadataRef,
+    TableObservation,
 )
 
 if TYPE_CHECKING:
@@ -115,7 +115,7 @@ class ReadTableMetadataPyIcebergGateway(ReadTableMetadataGateway):
             return None
         return table_metadata_from_table(ref, table)
 
-    def observe_table(self, ref: TableMetadataRef) -> TableMetadataObservation | None:
+    def observe_table(self, ref: TableMetadataRef) -> TableObservation | None:
         """Return the table's statistics, or None when the table or namespace does not exist."""
         table = self._load(ref)
         if table is None:

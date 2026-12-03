@@ -23,9 +23,6 @@ from context.table_maintenance.application.service.table.get_table_metric_trends
 from context.table_maintenance.application.service.table.known_table_outcome import (
     KnownTableOutcome,
 )
-from context.table_maintenance.application.service.table.last_commit_of import (
-    last_commit_of,
-)
 from context.table_maintenance.application.service.table.list_table_commits import (
     ListTableCommitsService,
 )
@@ -54,9 +51,6 @@ from context.table_maintenance.application.service.table.summary_int import summ
 from context.table_maintenance.application.service.table.sync_discovered_tables import (
     SyncDiscoveredTablesService,
 )
-from context.table_maintenance.application.service.table.table_observation_from_gateway import (
-    table_observation_from_gateway,
-)
 from context.table_maintenance.application.service.table.trigger_table_maintenance import (
     TriggerTableMaintenanceService,
 )
@@ -82,8 +76,6 @@ __all__ = [
     "SyncDiscoveredTablesService",
     "TriggerTableMaintenanceService",
     "TriggerTableReconciliationService",
-    "last_commit_of",
     "register_discovered_table",
     "summary_int",
-    "table_observation_from_gateway",
 ]

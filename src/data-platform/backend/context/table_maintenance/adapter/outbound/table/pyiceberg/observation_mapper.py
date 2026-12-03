@@ -1,4 +1,4 @@
-"""Map a PyIceberg table to the primitive TableMetadataObservation."""
+"""Map a PyIceberg table to the domain TableObservation."""
 
 from __future__ import annotations
 
@@ -13,7 +13,12 @@ from context.table_maintenance.adapter.outbound.table.pyiceberg.partition_value_
     partition_value_to_primitive,
 )
 from context.table_maintenance.application.port.outbound.table import (
-    TableMetadataObservation,
+    ManifestStats,
+    PartitionFieldInfo,
+    PartitionSpecInfo,
+    PartitionStats,
+    SnapshotInfo,
+    TableObservation,
 )
 
 if TYPE_CHECKING:
@@ -24,56 +29,55 @@ if TYPE_CHECKING:
     from pyiceberg.types import IcebergType
 
 
-def observation_from_table(table: Table) -> TableMetadataObservation:
-    """Build the observation of a table's current snapshot."""
+def observation_from_table(table: Table) -> TableObservation:
+    """Build the observation of a table's current snapshot, every time aware UTC.
+
+    A manifest list that leaves a manifest's entry counts unset reads them as 0.
+    """
     metadata = table.metadata
     snapshot = table.current_snapshot()
-    manifests: list[dict[str, Any]] = []
-    partitions: list[dict[str, Any]] = []
+    manifests: tuple[ManifestStats, ...] = ()
+    partitions: tuple[PartitionStats, ...] = ()
     if snapshot is not None:
         manifest_files = snapshot.manifests(table.io)
-        manifests = [
-            {
-                "length_bytes": m.manifest_length,
-                "added_entries": m.added_files_count or 0,
-                "existing_entries": m.existing_files_count or 0,
-                "deleted_entries": m.deleted_files_count or 0,
-            }
+        manifests = tuple(
+            ManifestStats(
+                length_bytes=m.manifest_length,
+                added_entries=m.added_files_count or 0,
+                existing_entries=m.existing_files_count or 0,
+                deleted_entries=m.deleted_files_count or 0,
+            )
             for m in manifest_files
-        ]
+        )
         partitions = _partition_stats(table, manifest_files)
-    return TableMetadataObservation(
+    return TableObservation(
         table_uuid=str(metadata.table_uuid),
         properties=dict(metadata.properties),
         current_snapshot_id=snapshot.snapshot_id if snapshot else None,
-        specs=[spec_of(table, spec) for spec in metadata.partition_specs],
+        specs=tuple(spec_of(table, spec) for spec in metadata.partition_specs),
         partitions=partitions,
         manifests=manifests,
-        snapshots=[
-            {
-                "snapshot_id": s.snapshot_id,
-                "committed_at": datetime.fromtimestamp(s.timestamp_ms / 1000, tz=UTC).isoformat(),
-            }
-            for s in metadata.snapshots
-        ],
+        snapshots=tuple(
+            SnapshotInfo(snapshot_id=s.snapshot_id, committed_at=_utc_ms(s.timestamp_ms)) for s in metadata.snapshots
+        ),
     )
 
 
-def spec_of(table: Table, spec: PartitionSpec) -> dict[str, Any]:
-    """Describe a partition spec as primitives, naming each field's source column and type."""
-    return {
-        "spec_id": spec.spec_id,
-        "fields": [
-            {
-                "field_id": f.field_id,
-                "name": f.name,
-                "source_column": _source_column(table, f.source_id),
-                "source_type": str(_source_field_type(table, f.source_id)),
-                "transform": str(f.transform),
-            }
+def spec_of(table: Table, spec: PartitionSpec) -> PartitionSpecInfo:
+    """Describe a partition spec, naming each field's source column and type."""
+    return PartitionSpecInfo(
+        spec_id=spec.spec_id,
+        fields=tuple(
+            PartitionFieldInfo(
+                field_id=f.field_id,
+                name=f.name,
+                source_column=_source_column(table, f.source_id),
+                source_type=str(_source_field_type(table, f.source_id)),
+                transform=str(f.transform),
+            )
             for f in spec.fields
-        ],
-    }
+        ),
+    )
 
 
 def _schemas(table: Table) -> list[Schema]:
@@ -97,7 +101,7 @@ def _source_field_type(table: Table, source_id: int) -> IcebergType:
     raise ValueError(f"Partition source field {source_id} not found in any schema")
 
 
-def _partition_stats(table: Table, manifest_files: list[ManifestFile]) -> list[dict[str, Any]]:
+def _partition_stats(table: Table, manifest_files: list[ManifestFile]) -> tuple[PartitionStats, ...]:
     """Count, size and count the records of each partition's live files and say when a writer last added one.
 
     Position delete files in the Puffin format are deletion vectors: they stay in
@@ -135,22 +139,22 @@ def _partition_stats(table: Table, manifest_files: list[ManifestFile]) -> list[d
             written_ms = commit_ms[entry.snapshot_id]
             if written_ms is not None and written_ms > written.get(key, -1):
                 written[key] = written_ms
-    return [
-        {
-            "spec_id": spec_id,
-            "values": list(values),
-            "data_file_count": files[(spec_id, values, DataFileContent.DATA.name)],
-            "position_delete_file_count": files[(spec_id, values, DataFileContent.POSITION_DELETES.name)],
-            "equality_delete_file_count": files[(spec_id, values, DataFileContent.EQUALITY_DELETES.name)],
-            "total_data_file_size_bytes": sizes[(spec_id, values)],
-            "data_record_count": records[(spec_id, values, DataFileContent.DATA.name)],
-            "position_delete_record_count": records[(spec_id, values, DataFileContent.POSITION_DELETES.name)],
-            "equality_delete_record_count": records[(spec_id, values, DataFileContent.EQUALITY_DELETES.name)],
-            "deletion_vector_count": vectors[(spec_id, values)],
-            "last_written_at": _iso_ms(written.get((spec_id, values))),
-        }
+    return tuple(
+        PartitionStats(
+            spec_id=spec_id,
+            values=values,
+            data_file_count=files[(spec_id, values, DataFileContent.DATA.name)],
+            position_delete_file_count=files[(spec_id, values, DataFileContent.POSITION_DELETES.name)],
+            equality_delete_file_count=files[(spec_id, values, DataFileContent.EQUALITY_DELETES.name)],
+            total_data_file_size_bytes=sizes[(spec_id, values)],
+            data_record_count=records[(spec_id, values, DataFileContent.DATA.name)],
+            position_delete_record_count=records[(spec_id, values, DataFileContent.POSITION_DELETES.name)],
+            equality_delete_record_count=records[(spec_id, values, DataFileContent.EQUALITY_DELETES.name)],
+            deletion_vector_count=vectors[(spec_id, values)],
+            last_written_at=_optional_utc_ms(written.get((spec_id, values))),
+        )
         for spec_id, values in sorted(seen, key=lambda k: (k[0], repr(k[1])))
-    ]
+    )
 
 
 def _written_at_ms(table: Table, snapshot_id: int | None) -> int | None:
@@ -166,5 +170,9 @@ def _written_at_ms(table: Table, snapshot_id: int | None) -> int | None:
     return snapshot.timestamp_ms
 
 
-def _iso_ms(timestamp_ms: int | None) -> str | None:
-    return None if timestamp_ms is None else datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC).isoformat()
+def _utc_ms(timestamp_ms: int) -> datetime:
+    return datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC)
+
+
+def _optional_utc_ms(timestamp_ms: int | None) -> datetime | None:
+    return None if timestamp_ms is None else _utc_ms(timestamp_ms)

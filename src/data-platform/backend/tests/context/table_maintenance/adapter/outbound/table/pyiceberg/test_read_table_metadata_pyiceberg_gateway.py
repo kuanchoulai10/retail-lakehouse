@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
@@ -27,16 +27,16 @@ from pyiceberg.types import LongType, NestedField, StringType, TimestampType
 from context.table_maintenance.adapter.outbound.table.pyiceberg import (
     ReadTableMetadataPyIcebergGateway,
     commit_page_from_table,
+    table_metadata_from_table,
 )
 from context.table_maintenance.application.port.outbound.table import (
     CatalogAccessDeniedError,
     CatalogNotFoundError,
+    PartitionFieldInfo,
     ReadTableMetadataGatewayListInput,
     TableCommitSelection,
     TableMetadataRef,
-)
-from context.table_maintenance.application.service.table import (
-    table_observation_from_gateway,
+    TableObservation,
 )
 
 if TYPE_CHECKING:
@@ -120,33 +120,31 @@ def test_observe_partitioned_table_groups_by_day_and_bucket(
     for day, ids in ((day1, [1, 2, 3, 4, 5, 6]), (day1, [1, 2]), (day1 + 1, [1])):
         for key in {(day, cast("int", bucket(i))) for i in ids}:
             expected[key] += 1
-    assert {tuple(p["values"]): p["data_file_count"] for p in observation.partitions} == expected
+    assert {p.values: p.data_file_count for p in observation.partitions} == expected
     assert len(observation.partitions) == len(expected)
-    assert all(p["total_data_file_size_bytes"] > 0 for p in observation.partitions)
-    assert all(p["position_delete_file_count"] == 0 for p in observation.partitions)
-    assert all(p["equality_delete_file_count"] == 0 for p in observation.partitions)
-    assert [p["values"] for p in observation.partitions] == sorted(
-        (p["values"] for p in observation.partitions), key=repr
-    )
+    assert all(p.total_data_file_size_bytes > 0 for p in observation.partitions)
+    assert all(p.position_delete_file_count == 0 for p in observation.partitions)
+    assert all(p.equality_delete_file_count == 0 for p in observation.partitions)
+    assert [p.values for p in observation.partitions] == sorted((p.values for p in observation.partitions), key=repr)
     assert len(observation.manifests) == 3
-    assert all(m["length_bytes"] > 0 for m in observation.manifests)
+    assert all(m.length_bytes > 0 for m in observation.manifests)
     assert len(observation.snapshots) == 3
-    assert observation.specs[0]["fields"] == [
-        {
-            "field_id": 1000,
-            "name": "ts_day",
-            "source_column": "ts",
-            "source_type": "timestamp",
-            "transform": "day",
-        },
-        {
-            "field_id": 1001,
-            "name": "id_bucket",
-            "source_column": "id",
-            "source_type": "long",
-            "transform": "bucket[4]",
-        },
-    ]
+    assert observation.specs[0].fields == (
+        PartitionFieldInfo(
+            field_id=1000,
+            name="ts_day",
+            source_column="ts",
+            source_type="timestamp",
+            transform="day",
+        ),
+        PartitionFieldInfo(
+            field_id=1001,
+            name="id_bucket",
+            source_column="id",
+            source_type="long",
+            transform="bucket[4]",
+        ),
+    )
 
 
 def test_observe_counts_data_records_per_partition(
@@ -163,10 +161,10 @@ def test_observe_counts_data_records_per_partition(
 
     assert observation is not None
     day1 = (datetime(2024, 1, 1) - datetime(1970, 1, 1)).days
-    assert {p["values"][0]: p["data_record_count"] for p in observation.partitions} == {day1: 3, day1 + 1: 2}
-    assert all(p["position_delete_record_count"] == 0 for p in observation.partitions)
-    assert all(p["equality_delete_record_count"] == 0 for p in observation.partitions)
-    assert all(p["deletion_vector_count"] == 0 for p in observation.partitions)
+    assert {p.values[0]: p.data_record_count for p in observation.partitions} == {day1: 3, day1 + 1: 2}
+    assert all(p.position_delete_record_count == 0 for p in observation.partitions)
+    assert all(p.equality_delete_record_count == 0 for p in observation.partitions)
+    assert all(p.deletion_vector_count == 0 for p in observation.partitions)
 
 
 def test_observe_counts_manifest_entries(catalog: SqlCatalog, gateway: ReadTableMetadataPyIcebergGateway) -> None:
@@ -180,9 +178,7 @@ def test_observe_counts_manifest_entries(catalog: SqlCatalog, gateway: ReadTable
 
     assert observation is not None
     assert len(observation.manifests) == 2
-    assert all(
-        (m["added_entries"], m["existing_entries"], m["deleted_entries"]) == (1, 0, 0) for m in observation.manifests
-    )
+    assert all((m.added_entries, m.existing_entries, m.deleted_entries) == (1, 0, 0) for m in observation.manifests)
 
 
 def test_observe_records_when_each_partition_was_last_written(
@@ -201,8 +197,8 @@ def test_observe_records_when_each_partition_was_last_written(
 
     assert observation is not None
     day1 = (datetime(2024, 1, 1) - datetime(1970, 1, 1)).days
-    committed = [datetime.fromtimestamp(s.timestamp_ms / 1000, tz=UTC).isoformat() for s in snapshots]
-    assert {p["values"][0]: p["last_written_at"] for p in observation.partitions} == {
+    committed = [datetime.fromtimestamp(s.timestamp_ms / 1000, tz=UTC) for s in snapshots]
+    assert {p.values[0]: p.last_written_at for p in observation.partitions} == {
         day1: committed[2],
         day1 + 1: committed[1],
     }
@@ -220,8 +216,8 @@ def test_observe_unpartitioned_table_has_one_row_with_empty_values(
 
     assert observation is not None
     assert len(observation.partitions) == 1
-    assert observation.partitions[0]["values"] == []
-    assert observation.partitions[0]["data_file_count"] == 1
+    assert observation.partitions[0].values == ()
+    assert observation.partitions[0].data_file_count == 1
 
 
 def test_observe_table_without_snapshot_has_no_partitions(
@@ -235,9 +231,9 @@ def test_observe_table_without_snapshot_has_no_partitions(
 
     assert observation is not None
     assert observation.current_snapshot_id is None
-    assert observation.partitions == []
-    assert observation.manifests == []
-    assert observation.snapshots == []
+    assert observation.partitions == ()
+    assert observation.manifests == ()
+    assert observation.snapshots == ()
 
 
 def test_observe_after_spec_evolution_carries_both_spec_ids(
@@ -255,27 +251,27 @@ def test_observe_after_spec_evolution_carries_both_spec_ids(
     observation = gateway.observe_table(_ref())
 
     assert observation is not None
-    by_spec = {p["spec_id"]: p for p in observation.partitions}
+    by_spec = {p.spec_id: p for p in observation.partitions}
     assert sorted(by_spec) == [0, 1]
-    assert by_spec[0]["values"] == []
-    assert by_spec[1]["values"] == ["eu"]
-    assert {s["spec_id"] for s in observation.specs} == {0, 1}
-    spec1 = next(s for s in observation.specs if s["spec_id"] == 1)
-    assert spec1["fields"][0]["source_type"] == "string"
-    assert spec1["fields"][0]["transform"] == "identity"
+    assert by_spec[0].values == ()
+    assert by_spec[1].values == ("eu",)
+    assert {s.spec_id for s in observation.specs} == {0, 1}
+    spec1 = next(s for s in observation.specs if s.spec_id == 1)
+    assert spec1.fields[0].source_type == "string"
+    assert spec1.fields[0].transform == "identity"
 
 
-def test_observation_round_trips_through_the_domain_converter(
+def test_the_observation_is_the_domain_observation(
     catalog: SqlCatalog, gateway: ReadTableMetadataPyIcebergGateway
 ) -> None:
-    """An observation converts to the domain model with the table uuid and spec fields."""
+    """The gateway hands back the domain observation, with the table uuid, spec fields and aware times."""
     table = _partitioned(catalog)
     table.append(_rows([1, 2, 3], day=1))
 
-    observation = gateway.observe_table(_ref())
-    assert observation is not None
-    domain = table_observation_from_gateway(observation)
+    domain = gateway.observe_table(_ref())
+    assert domain is not None
 
+    assert isinstance(domain, TableObservation)
     assert domain.table_uuid == str(table.metadata.table_uuid)
     assert domain.specs[0].fields[0].source_column == "ts"
     assert domain.snapshots[0].committed_at.tzinfo is not None
@@ -318,7 +314,7 @@ def test_load_table_without_snapshots_has_no_last_commit(
 def test_load_table_carries_the_newest_commit_time(
     catalog: SqlCatalog, gateway: ReadTableMetadataPyIcebergGateway
 ) -> None:
-    """Loading a table carries its newest snapshot's commit time as an aware ISO timestamp."""
+    """Loading a table carries its newest snapshot's commit time as an aware UTC time."""
     table = _partitioned(catalog)
     for day in (1, 2):
         table.append(_rows([day], day=day))
@@ -327,8 +323,28 @@ def test_load_table_carries_the_newest_commit_time(
     loaded = gateway.load_table(_ref())
 
     assert loaded is not None
-    assert loaded.last_committed_at is not None
-    assert datetime.fromisoformat(loaded.last_committed_at) == datetime.fromtimestamp(newest_ms / 1000, tz=UTC)
+    assert loaded.last_committed_at == datetime.fromtimestamp(newest_ms / 1000, tz=UTC)
+
+
+@pytest.mark.parametrize("timestamps_ms", [[], [1_761_307_200_123], [1_761_307_200_123, 1_761_307_260_456]])
+def test_table_metadata_last_commit_is_aware_utc(timestamps_ms: list[int]) -> None:
+    """The newest snapshot at ``t`` ms reads as the aware UTC time of ``t``; a table with no snapshot reads None."""
+    table = SimpleNamespace(
+        metadata=SimpleNamespace(
+            table_uuid="u-1", snapshots=[SimpleNamespace(timestamp_ms=t) for t in reversed(timestamps_ms)]
+        )
+    )
+
+    loaded = table_metadata_from_table(_ref(), cast("Table", table))
+
+    if not timestamps_ms:
+        assert loaded.last_committed_at is None
+        return
+    newest = datetime.fromtimestamp(timestamps_ms[-1] / 1000, tz=UTC)
+    assert loaded.last_committed_at == newest
+    assert isinstance(loaded.last_committed_at, datetime)
+    assert loaded.last_committed_at.utcoffset() == timedelta(0)
+    assert loaded.last_committed_at.tzinfo is UTC
 
 
 def test_missing_table_returns_none(catalog: SqlCatalog, gateway: ReadTableMetadataPyIcebergGateway) -> None:

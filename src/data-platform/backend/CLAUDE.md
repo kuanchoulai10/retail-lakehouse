@@ -197,6 +197,8 @@ A gateway directory may also hold extra single-class files (for example `list_in
 
 Input/output files and the extra files must only use primitive types (`str`, `int`, `float`, `bool`, `dict`, `list`, `tuple`, `None`) and `datetime`. They may import `base.value_object.ValueObject` but nothing from `application.domain` or other `base.*` modules. They may also import the extra files of their own gateway directory (for example `job_container_exit.py`, a list item of the output, or `job_partition_spec.py`, part of a submitted job), since those are held to the same primitive-only rule. This is enforced by `test_outbound_port_structure.py`.
 
+A `Read` gateway may return a domain value object re-exported by its port package; its input/output/extra files stay primitive-only.
+
 Choosing between the three is decided by whether the thing is one of our aggregates, not by where its data lives (`docs/adr/0006-choosing-an-outbound-port.md`). An operation whose external system returns a secret only once is a `Create`/`Update` Gateway, not a Repository method (`docs/adr/0007-one-time-secrets.md`). The contexts and how they relate: `docs/adr/0005-bounded-contexts-and-context-map.md`.
 
 See `docs/superpowers/specs/2026-04-27-outbound-port-adapter-naming-convention.md` for full spec.

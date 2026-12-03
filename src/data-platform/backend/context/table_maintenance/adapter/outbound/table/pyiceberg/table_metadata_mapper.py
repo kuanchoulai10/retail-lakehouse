@@ -1,4 +1,4 @@
-"""Map a PyIceberg table to the primitive TableMetadata."""
+"""Map a PyIceberg table to the TableMetadata."""
 
 from __future__ import annotations
 
@@ -14,12 +14,12 @@ if TYPE_CHECKING:
 
 
 def table_metadata_from_table(ref: TableMetadataRef, table: Table) -> TableMetadata:
-    """Locate the table by ``ref`` with its uuid and its newest snapshot's commit time, if any."""
+    """Locate the table by ``ref`` with its uuid and its newest snapshot's commit time (aware UTC), if any."""
     newest_ms = max((s.timestamp_ms for s in table.metadata.snapshots), default=None)
     return TableMetadata(
         catalog=ref.catalog,
         namespace=ref.namespace,
         table=ref.table,
         table_uuid=str(table.metadata.table_uuid),
-        last_committed_at=(None if newest_ms is None else datetime.fromtimestamp(newest_ms / 1000, tz=UTC).isoformat()),
+        last_committed_at=None if newest_ms is None else datetime.fromtimestamp(newest_ms / 1000, tz=UTC),
     )

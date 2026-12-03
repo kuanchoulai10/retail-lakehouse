@@ -17,6 +17,7 @@ from pyiceberg.typedef import Record
 from context.table_maintenance.adapter.outbound.table.pyiceberg import (
     observation_from_table,
 )
+from context.table_maintenance.application.port.outbound.table import ManifestStats, PartitionStats
 
 if TYPE_CHECKING:
     from pyiceberg.table import Table
@@ -78,34 +79,34 @@ def test_counts_each_content_type_and_sums_only_data_file_sizes() -> None:
 
     observation = observation_from_table(cast("Table", table))
 
-    assert observation.partitions == [
-        {
-            "spec_id": 0,
-            "values": [1],
-            "data_file_count": 2,
-            "position_delete_file_count": 1,
-            "equality_delete_file_count": 2,
-            "total_data_file_size_bytes": 150,
-            "data_record_count": 2,
-            "position_delete_record_count": 1,
-            "equality_delete_record_count": 2,
-            "deletion_vector_count": 0,
-            "last_written_at": None,
-        },
-        {
-            "spec_id": 0,
-            "values": [2],
-            "data_file_count": 0,
-            "position_delete_file_count": 1,
-            "equality_delete_file_count": 0,
-            "total_data_file_size_bytes": 0,
-            "data_record_count": 0,
-            "position_delete_record_count": 1,
-            "equality_delete_record_count": 0,
-            "deletion_vector_count": 0,
-            "last_written_at": None,
-        },
-    ]
+    assert observation.partitions == (
+        PartitionStats(
+            spec_id=0,
+            values=(1,),
+            data_file_count=2,
+            position_delete_file_count=1,
+            equality_delete_file_count=2,
+            total_data_file_size_bytes=150,
+            data_record_count=2,
+            position_delete_record_count=1,
+            equality_delete_record_count=2,
+            deletion_vector_count=0,
+            last_written_at=None,
+        ),
+        PartitionStats(
+            spec_id=0,
+            values=(2,),
+            data_file_count=0,
+            position_delete_file_count=1,
+            equality_delete_file_count=0,
+            total_data_file_size_bytes=0,
+            data_record_count=0,
+            position_delete_record_count=1,
+            equality_delete_record_count=0,
+            deletion_vector_count=0,
+            last_written_at=None,
+        ),
+    )
 
 
 def test_deletion_vectors_are_counted_apart() -> None:
@@ -119,9 +120,9 @@ def test_deletion_vectors_are_counted_apart() -> None:
 
     (partition,) = observation_from_table(cast("Table", table)).partitions
 
-    assert partition["position_delete_file_count"] == 2
-    assert partition["deletion_vector_count"] == 1
-    assert partition["position_delete_record_count"] == 10
+    assert partition.position_delete_file_count == 2
+    assert partition.deletion_vector_count == 1
+    assert partition.position_delete_record_count == 10
 
 
 def test_equality_delete_records_are_summed() -> None:
@@ -135,13 +136,13 @@ def test_equality_delete_records_are_summed() -> None:
 
     (partition,) = observation_from_table(cast("Table", table)).partitions
 
-    assert partition["equality_delete_record_count"] == 7
+    assert partition.equality_delete_record_count == 7
 
 
 def test_manifest_entry_counts_default_to_zero_when_the_manifest_list_has_none() -> None:
     """A manifest list without entry counts reads as zero entries."""
     table = _table([_entry(DataFileContent.DATA, (1,), 1)])
 
-    assert observation_from_table(cast("Table", table)).manifests == [
-        {"length_bytes": 10, "added_entries": 0, "existing_entries": 0, "deleted_entries": 0}
-    ]
+    assert observation_from_table(cast("Table", table)).manifests == (
+        ManifestStats(length_bytes=10, added_entries=0, existing_entries=0, deleted_entries=0),
+    )

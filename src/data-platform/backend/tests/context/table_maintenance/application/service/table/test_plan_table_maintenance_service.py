@@ -11,11 +11,17 @@ import pytest
 from context.table_maintenance.application.domain.model.shared import (
     ComputeSize,
     MaintenanceOperation,
+    ManifestStats,
     OverTargetPartition,
+    PartitionFieldInfo,
+    PartitionSpecInfo,
+    PartitionStats,
     PolicyTarget,
     PolicyTargetType,
+    SnapshotInfo,
     TableId,
     TableMaintenancePolicyId,
+    TableObservation,
     TablePriority,
 )
 from context.table_maintenance.application.domain.model.table import (
@@ -53,9 +59,6 @@ from context.table_maintenance.application.port.inbound.table_maintenance_policy
 )
 from context.table_maintenance.application.port.inbound.table_reconciliation import (
     RecordTableReconciliationUseCaseInput,
-)
-from context.table_maintenance.application.port.outbound.table import (
-    TableMetadataObservation,
 )
 from context.table_maintenance.application.service.table import PlanTableMaintenanceService
 from context.table_maintenance.application.service.table_maintenance_policy import (
@@ -102,17 +105,15 @@ def _table(repo, now, uuid="u-1", name=NAME):
 
 
 def _partition(spec_id, values, files=10, size=10 * 1024, written=None):
-    partition = {
-        "spec_id": spec_id,
-        "values": values,
-        "data_file_count": files,
-        "position_delete_file_count": 0,
-        "equality_delete_file_count": 0,
-        "total_data_file_size_bytes": size,
-    }
-    if written is not None:
-        partition["last_written_at"] = written.isoformat()
-    return partition
+    return PartitionStats(
+        spec_id=spec_id,
+        values=tuple(values),
+        data_file_count=files,
+        position_delete_file_count=0,
+        equality_delete_file_count=0,
+        total_data_file_size_bytes=size,
+        last_written_at=written,
+    )
 
 
 def _selected(operation) -> list[tuple[int, list[list[object]]]]:
@@ -121,36 +122,49 @@ def _selected(operation) -> list[tuple[int, list[list[object]]]]:
 
 
 def _field(name):
-    return {
-        "field_id": 1000,
-        "name": name,
-        "source_column": name,
-        "source_type": "string",
-        "transform": "identity",
-    }
+    return PartitionFieldInfo(field_id=1000, name=name, source_column=name, source_type="string", transform="identity")
+
+
+def _spec(spec_id, *fields):
+    return PartitionSpecInfo(spec_id=spec_id, fields=fields)
+
+
+def _observation(  # noqa: PLR0913
+    *,
+    table_uuid: str,
+    properties: dict[str, str] | None = None,
+    current_snapshot_id: int | None = None,
+    specs=(),
+    partitions=(),
+    manifests=(),
+    snapshots=(),
+) -> TableObservation:
+    """Return the catalog's observation of a table, the parts it is not given empty."""
+    return TableObservation(
+        table_uuid=table_uuid,
+        properties={} if properties is None else properties,
+        current_snapshot_id=current_snapshot_id,
+        specs=tuple(specs),
+        partitions=tuple(partitions),
+        manifests=tuple(manifests),
+        snapshots=tuple(snapshots),
+    )
 
 
 def _observe(catalog, now, **overrides):
     fields: dict[str, Any] = {
         "table_uuid": "u-1",
         "current_snapshot_id": 12,
-        "specs": [
-            {"spec_id": 0, "fields": [_field("region")]},
-            {"spec_id": 1, "fields": [_field("country")]},
-        ],
+        "specs": [_spec(0, _field("region")), _spec(1, _field("country"))],
         "partitions": [_partition(0, ["eu"]), _partition(1, ["de"])],
-        "manifests": [{"length_bytes": 100}] * 6,
+        "manifests": [ManifestStats(length_bytes=100)] * 6,
         "snapshots": [
-            {
-                "snapshot_id": i,
-                "committed_at": (now - timedelta(days=10, minutes=i)).isoformat(),
-            }
-            for i in range(1, 13)
+            SnapshotInfo(snapshot_id=i, committed_at=now - timedelta(days=10, minutes=i)) for i in range(1, 13)
         ],
     }
     fields.update(overrides)
     catalog.add_table(*KEY, "u-1")
-    catalog.observations[KEY] = TableMetadataObservation(**fields)
+    catalog.observations[KEY] = _observation(**fields)
 
 
 @pytest.fixture
@@ -268,7 +282,7 @@ def _three_regions(catalog, now, size=10 * 1024):
     _observe(
         catalog,
         now,
-        specs=[{"spec_id": 0, "fields": [_field("region")]}],
+        specs=[_spec(0, _field("region"))],
         partitions=[_partition(0, [region], size=size) for region in ("eu", "us", "ap")],
     )
 
@@ -279,7 +293,7 @@ def test_due_compaction_targets_the_partitions_over_target(planner, tables_repo,
     _observe(
         catalog,
         now,
-        specs=[{"spec_id": 0, "fields": [_field("region")]}],
+        specs=[_spec(0, _field("region"))],
         partitions=[_partition(0, ["eu"]), _partition(0, ["us"], files=1), _partition(0, ["o'neil"])],
     )
     compaction = _plan(planner, now).operations[0]
@@ -307,7 +321,7 @@ def test_the_plan_takes_at_most_the_cap(tables_repo, catalog, resolve_applicable
     _observe(
         catalog,
         now,
-        specs=[{"spec_id": 0, "fields": [_field("region")]}],
+        specs=[_spec(0, _field("region"))],
         partitions=[_partition(0, [f"r{i}"], files=6 + i) for i in range(5)],
     )
     assert _selected(_plan(planner, now).operations[0]) == [(0, [["r4"], ["r3"]])]
@@ -316,8 +330,10 @@ def test_the_plan_takes_at_most_the_cap(tables_repo, catalog, resolve_applicable
 def test_an_unrenderable_partition_compacts_the_whole_table(planner, tables_repo, catalog, caplog, now):
     """A selected partition whose value no job can name compacts the whole table, with a warning."""
     _table(tables_repo, now)
-    day_ns = {"field_id": 1000, "name": "d", "source_column": "ts", "source_type": "timestamp_ns", "transform": "day"}
-    _observe(catalog, now, specs=[{"spec_id": 0, "fields": [day_ns]}], partitions=[_partition(0, [19700])])
+    day_ns = PartitionFieldInfo(
+        field_id=1000, name="d", source_column="ts", source_type="timestamp_ns", transform="day"
+    )
+    _observe(catalog, now, specs=[_spec(0, day_ns)], partitions=[_partition(0, [19700])])
     compaction = _plan(planner, now).operations[0]
     assert (compaction.operation, _selected(compaction)) == ("rewrite_data_files", [])
     assert "compacting the whole table" in caplog.text
@@ -354,7 +370,7 @@ def test_every_partition_written_now_plans_no_compaction(planner, tables_repo, c
     _observe(
         catalog,
         now,
-        specs=[{"spec_id": 0, "fields": [_field("region")]}],
+        specs=[_spec(0, _field("region"))],
         partitions=[_partition(0, ["eu"], written=now - timedelta(seconds=10))],
     )
     plan = _plan(planner, now)
@@ -369,7 +385,7 @@ def test_the_plan_records_the_partitions_over_target(planner, tables_repo, catal
     _observe(
         catalog,
         now,
-        specs=[{"spec_id": 0, "fields": [_field("region")]}],
+        specs=[_spec(0, _field("region"))],
         partitions=[_partition(0, ["eu"]), _partition(0, ["o'neil"])],
     )
     _plan(planner, now)
@@ -453,10 +469,10 @@ def test_the_repo_is_written_only_when_the_record_changes(planner, tables_repo, 
     assert len(calls) == 1
     _table(tables_repo, now, uuid="u-2", name=TableName(catalog="iceberg", namespace="sales", table="clean"))
     catalog.add_table("iceberg", "sales", "clean", "u-2")
-    catalog.observations[("iceberg", "sales", "clean")] = TableMetadataObservation(
+    catalog.observations[("iceberg", "sales", "clean")] = _observation(
         table_uuid="u-2",
         current_snapshot_id=12,
-        specs=[{"spec_id": 0, "fields": [_field("region")]}],
+        specs=[_spec(0, _field("region"))],
         partitions=[_partition(0, ["eu"], files=1)],
     )
     _plan(planner, now, uuid="u-2")
@@ -465,12 +481,12 @@ def test_the_repo_is_written_only_when_the_record_changes(planner, tables_repo, 
 
 def test_a_selected_spec_without_partition_fields_compacts_the_whole_table(planner, tables_repo, catalog, now):
     """Partitions of a spec whose fields are all void beside another spec's compact the whole table."""
-    void = {**_field("old"), "field_id": 1001, "transform": "void"}
+    void = _field("old").with_changes(field_id=1001, transform="void")
     _table(tables_repo, now)
     _observe(
         catalog,
         now,
-        specs=[{"spec_id": 0, "fields": [_field("region")]}, {"spec_id": 1, "fields": [void]}],
+        specs=[_spec(0, _field("region")), _spec(1, void)],
         partitions=[_partition(0, ["eu"]), _partition(1, [None])],
     )
     compaction = _plan(planner, now).operations[0]
@@ -506,7 +522,7 @@ def test_the_plan_uses_the_injected_selection(tables_repo, catalog, resolve_appl
     _observe(
         catalog,
         now,
-        specs=[{"spec_id": 0, "fields": [_field("region")]}],
+        specs=[_spec(0, _field("region"))],
         partitions=[_partition(0, ["eu"], written=now)],
     )
     assert "rewrite_data_files" in [o.operation for o in _plan(free, now).operations]
@@ -574,7 +590,7 @@ def test_plan_target_file_size_comes_from_the_table(planner, tables_repo, catalo
         catalog,
         now,
         properties={"write.target-file-size-bytes": "1024"},
-        specs=[{"spec_id": 0, "fields": []}],
+        specs=[_spec(0)],
         partitions=[_partition(0, [], files=20, size=2000)],
     )
     plan = _plan(planner, now)
@@ -588,7 +604,7 @@ def test_plan_whole_table_compaction_selects_no_partitions(planner, tables_repo,
     _observe(
         catalog,
         now,
-        specs=[{"spec_id": 0, "fields": []}],
+        specs=[_spec(0)],
         partitions=[_partition(0, [], files=20)],
     )
     compaction = _plan(planner, now).operations[0]
@@ -670,14 +686,6 @@ def test_manual_plan_rejects_unknown_or_empty_operations(planner, tables_repo, n
         _plan(planner, now, ["defragment"])
     with pytest.raises(ValidationError):
         _plan(planner, now, [])
-
-
-def test_plan_reports_malformed_observation_as_validation_error(planner, tables_repo, catalog, now):
-    """A malformed observation from the catalog is reported as a ValidationError."""
-    _table(tables_repo, now)
-    _observe(catalog, now, manifests=[{}])
-    with pytest.raises(ValidationError):
-        _plan(planner, now)
 
 
 # --- applicable policy ---
@@ -935,7 +943,7 @@ def test_a_metrics_failure_leaves_the_plan_alone(
         monkeypatch.setattr(metrics_store, "save", _database_down)
     else:
         # more deletion vectors than position delete files: measuring gives a negative count
-        _observe(catalog, now, partitions=[{**_partition(0, ["eu"]), "deletion_vector_count": 3}])
+        _observe(catalog, now, partitions=[_partition(0, ["eu"]).with_changes(deletion_vector_count=3)])
     _mark_under_current_policy(planner, table, tables_repo, now)
     _use_policy(policies, now, DEFAULT)
     caplog.clear()
@@ -1086,7 +1094,7 @@ def test_a_waiting_check_can_be_recorded(planner, tables_repo, catalog, now):
     _observe(
         catalog,
         now,
-        specs=[{"spec_id": 0, "fields": [_field("region")]}],
+        specs=[_spec(0, _field("region"))],
         partitions=[_partition(0, ["eu"], written=now - timedelta(seconds=10))],
     )
     plan = _plan(planner, now)

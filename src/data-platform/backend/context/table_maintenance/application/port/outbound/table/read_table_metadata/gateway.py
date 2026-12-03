@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from base import Gateway
 
 if TYPE_CHECKING:
+    from context.table_maintenance.application.domain.model.shared import TableObservation
     from context.table_maintenance.application.port.outbound.table.read_table_metadata.list_input import (
         ReadTableMetadataGatewayListInput,
     )
@@ -19,9 +20,6 @@ if TYPE_CHECKING:
     )
     from context.table_maintenance.application.port.outbound.table.read_table_metadata.table_metadata import (
         TableMetadata,
-    )
-    from context.table_maintenance.application.port.outbound.table.read_table_metadata.table_metadata_observation import (  # noqa: E501
-        TableMetadataObservation,
     )
     from context.table_maintenance.application.port.outbound.table.read_table_metadata.table_metadata_ref import (
         TableMetadataRef,
@@ -58,11 +56,14 @@ class ReadTableMetadataGateway(Gateway):
 
     @abstractmethod
     def load_table(self, ref: TableMetadataRef) -> TableMetadata | None:
-        """Return the table with its uuid, or None when it does not exist."""
+        """Return the table with its uuid and its newest commit time (aware UTC), or None when it does not exist."""
 
     @abstractmethod
-    def observe_table(self, ref: TableMetadataRef) -> TableMetadataObservation | None:
-        """Return the table's statistics, or None when it does not exist."""
+    def observe_table(self, ref: TableMetadataRef) -> TableObservation | None:
+        """Return the table's statistics as the domain observation, or None when it does not exist.
+
+        Every time in it is aware UTC, and a count the catalog leaves unset reads 0.
+        """
 
     @abstractmethod
     def list_commits(

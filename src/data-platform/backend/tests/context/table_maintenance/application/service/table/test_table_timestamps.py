@@ -21,7 +21,7 @@ from context.table_maintenance.application.port.inbound.table import (
     ProcessTableHintUseCaseInput,
     SyncDiscoveredTablesUseCaseInput,
 )
-from context.table_maintenance.application.port.outbound.table import TableMetadataObservation
+from context.table_maintenance.application.port.outbound.table import SnapshotInfo, TableObservation
 from context.table_maintenance.application.service.table import (
     GetTableService,
     ListTablesService,
@@ -158,7 +158,7 @@ def test_a_table_dropped_by_a_sync_keeps_the_previous_discovery(sync, tables_rep
 
 def test_a_sync_registers_a_table_with_its_last_commit(sync, tables_repo, catalog):
     """A newly discovered table starts with the catalog's newest commit."""
-    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=COMMIT.isoformat())
+    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=COMMIT)
     sync.execute(_catalog_wide())
     assert tables_repo.get(TableId("u-1")).last_committed_at == COMMIT
 
@@ -176,7 +176,7 @@ def test_a_sync_saves_a_newer_commit_of_a_known_table(
     """A known table whose only change is a newer commit writes just its last commit, once."""
     _manage_all_in_catalog(discovery_policies, catalogs_repo)
     _row(tables_repo, EARLIER).record_last_commit(COMMIT)
-    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=NEWER_COMMIT.isoformat())
+    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=NEWER_COMMIT)
     track_calls(tables_repo, "update", "tables.update", log, lambda t: t.id.value)
     sync.execute(_catalog_wide())
     assert log == []
@@ -190,7 +190,7 @@ def test_a_rename_with_a_newer_commit_is_one_full_update(
     """When the table changed too, the newer commit rides along in the one full update."""
     _manage_all_in_catalog(discovery_policies, catalogs_repo)
     _row(tables_repo, EARLIER).record_last_commit(COMMIT)
-    catalog.add_table("iceberg", "sales", "renamed", "u-1", last_committed_at=NEWER_COMMIT.isoformat())
+    catalog.add_table("iceberg", "sales", "renamed", "u-1", last_committed_at=NEWER_COMMIT)
     track_calls(tables_repo, "update", "tables.update", log, lambda t: t.id.value)
     sync.execute(_catalog_wide())
     assert log == [("tables.update", "u-1")]
@@ -202,7 +202,7 @@ def test_a_sync_never_moves_a_last_commit_back(sync, tables_repo, discovery_poli
     """An older commit time read from the catalog changes and saves nothing."""
     _manage_all_in_catalog(discovery_policies, catalogs_repo)
     _row(tables_repo, EARLIER).record_last_commit(NEWER_COMMIT)
-    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=COMMIT.isoformat())
+    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=COMMIT)
     track_calls(tables_repo, "update", "tables.update", log, lambda t: t.id.value)
     sync.execute(_catalog_wide())
     assert log == []
@@ -216,7 +216,7 @@ def test_a_catalog_event_saves_the_newer_commit_of_a_known_table(
     """A table update event reads the table from the catalog and saves its newest commit."""
     _manage_all_in_catalog(discovery_policies, catalogs_repo)
     _row(tables_repo, EARLIER).record_last_commit(COMMIT)
-    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=NEWER_COMMIT.isoformat())
+    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=NEWER_COMMIT)
     hint.execute(
         ProcessTableHintUseCaseInput(
             catalog="iceberg", namespace="sales", table="orders", event_type="AFTER_UPDATE_TABLE"
@@ -229,7 +229,7 @@ def test_a_catalog_event_saves_the_newer_commit_of_an_unmanaged_table(hint, tabl
     """An unmanaged table, which is never reconciled, still gets its last commit from events."""
     table = _row(tables_repo, EARLIER)
     table.unmanage(None, EARLIER)
-    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=COMMIT.isoformat())
+    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=COMMIT)
     track_calls(tables_repo, "update", "tables.update", log, lambda t: t.id.value)
     hint.execute(
         ProcessTableHintUseCaseInput(
@@ -243,7 +243,7 @@ def test_a_catalog_event_saves_the_newer_commit_of_an_unmanaged_table(hint, tabl
 
 def test_a_catalog_event_registers_a_table_with_its_last_commit(hint, tables_repo, catalog):
     """A table first seen through an event starts with its newest commit."""
-    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=COMMIT.isoformat())
+    catalog.add_table("iceberg", "sales", "orders", "u-1", last_committed_at=COMMIT)
     hint.execute(
         ProcessTableHintUseCaseInput(
             catalog="iceberg", namespace="sales", table="orders", event_type="AFTER_CREATE_TABLE"
@@ -252,10 +252,15 @@ def test_a_catalog_event_registers_a_table_with_its_last_commit(hint, tables_rep
     assert tables_repo.get(TableId("u-1")).last_committed_at == COMMIT
 
 
-def _observation(*commits: datetime) -> TableMetadataObservation:
-    return TableMetadataObservation(
+def _observation(*commits: datetime) -> TableObservation:
+    return TableObservation(
         table_uuid="u-1",
-        snapshots=[{"snapshot_id": i, "committed_at": c.isoformat()} for i, c in enumerate(commits, start=1)],
+        properties={},
+        current_snapshot_id=None,
+        specs=(),
+        partitions=(),
+        manifests=(),
+        snapshots=tuple(SnapshotInfo(snapshot_id=i, committed_at=c) for i, c in enumerate(commits, start=1)),
     )
 
 

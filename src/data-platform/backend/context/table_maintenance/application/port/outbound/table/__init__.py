@@ -5,12 +5,18 @@ from __future__ import annotations
 from context.table_maintenance.application.domain.model.shared import (
     ComputeSize,
     MaintenanceOperation,
+    ManifestStats,
     OverTargetPartition,
+    PartitionFieldInfo,
+    PartitionSpecInfo,
+    PartitionStats,
     PolicyTarget,
+    SnapshotInfo,
     TableDiscoveryPolicyId,
     TableId,
     TableMaintenancePolicyId,
     TableMaintenanceRunId,
+    TableObservation,
     TablePriority,
 )
 from context.table_maintenance.application.domain.model.table import (
@@ -46,9 +52,6 @@ from context.table_maintenance.application.port.outbound.table.read_table_metada
 )
 from context.table_maintenance.application.port.outbound.table.read_table_metadata.table_metadata import (
     TableMetadata,
-)
-from context.table_maintenance.application.port.outbound.table.read_table_metadata.table_metadata_observation import (
-    TableMetadataObservation,
 )
 from context.table_maintenance.application.port.outbound.table.read_table_metadata.table_metadata_ref import (
     TableMetadataRef,
@@ -92,9 +95,13 @@ __all__ = [
     "CatalogAccessDeniedError",
     "CatalogNotFoundError",
     "MaintenanceOperation",
+    "ManifestStats",
     "MetricHistoryUnavailableError",
     "OperationState",
     "OverTargetPartition",
+    "PartitionFieldInfo",
+    "PartitionSpecInfo",
+    "PartitionStats",
     "PolicyTarget",
     "RecordedAttempt",
     "DecidedBy",
@@ -113,13 +120,14 @@ __all__ = [
     "SendDiscoveryRequestGatewayInput",
     "SendTableChangeGateway",
     "SendTableChangeGatewayInput",
+    "SnapshotInfo",
     "Table",
     "TableCommitPage",
     "TableMetadata",
-    "TableMetadataObservation",
     "TableMetadataRef",
     "TableMetrics",
     "TableMetricsStore",
+    "TableObservation",
     "TableName",
     "TablePriority",
     "TableStatus",

@@ -9,7 +9,6 @@ from context.table_maintenance.application.domain.model.table import Table, Tabl
 from context.table_maintenance.application.port.outbound.table import (
     SendTableChangeGatewayInput,
 )
-from context.table_maintenance.application.service.table.last_commit_of import last_commit_of
 from context.table_maintenance.application.service.table.registration_outcome import (
     RegistrationOutcome,
 )
@@ -43,7 +42,7 @@ def register_discovered_table(
     """
     name = TableName(catalog=found.catalog, namespace=found.namespace, table=found.table)
     table = Table.register(TableId(found.table_uuid), name, decision, now)
-    table.record_last_commit(last_commit_of(found))
+    table.record_last_commit(found.last_committed_at)
     tables_repo.create(table)
     if not table.is_managed:
         return RegistrationOutcome.UNMANAGED

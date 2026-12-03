@@ -26,7 +26,6 @@ from context.table_maintenance.application.service.table.apply_discovery_to_know
     apply_discovery_to_known_table,
 )
 from context.table_maintenance.application.service.table.discovery_decider import DiscoveryDecider
-from context.table_maintenance.application.service.table.last_commit_of import last_commit_of
 from context.table_maintenance.application.service.table.register_discovered_table import (
     register_discovered_table,
 )
@@ -127,7 +126,7 @@ class ProcessTableHintService(ProcessTableHintUseCase):
             self._table_change_gateway,
             TableChange.UPDATED,
             now,
-            last_committed_at=last_commit_of(found),
+            last_committed_at=found.last_committed_at,
         )
         if outcome.change == TableManagementChange.MANAGED:
             return ProcessTableHintUseCaseOutput(action="managed")

@@ -44,9 +44,6 @@ from context.table_maintenance.application.port.inbound.table_maintenance_policy
 )
 from context.table_maintenance.application.port.outbound.table import TableMetadataRef
 from context.table_maintenance.application.service.shared import policy_target_of, translate_domain_errors
-from context.table_maintenance.application.service.table.table_observation_from_gateway import (
-    table_observation_from_gateway,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -133,9 +130,8 @@ class PlanTableMaintenanceService(PlanTableMaintenanceUseCase):
             self._forget_metrics(request.table_uuid)
             return _skip(reason, applied, policy, table, manual_priority)
         ref = TableMetadataRef(table.name.catalog, table.name.namespace, table.name.table)
-        gateway_observation = self._catalog_gateway.observe_table(ref)
+        observation = self._catalog_gateway.observe_table(ref)
         with translate_domain_errors():
-            observation = None if gateway_observation is None else table_observation_from_gateway(gateway_observation)
             if observation is None or observation.table_uuid != table.id.value:
                 self._forget_metrics(request.table_uuid)
                 return _skip("not_found", applied, policy, table, manual_priority)

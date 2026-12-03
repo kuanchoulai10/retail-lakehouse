@@ -44,7 +44,6 @@ GATEWAY_EXTRA_FILES = {
     "list_input.py",
     "table_metadata.py",
     "table_metadata_ref.py",
-    "table_metadata_observation.py",
     "table_commit_page.py",
     "table_commit_selection.py",
     "catalog_not_found_error.py",
