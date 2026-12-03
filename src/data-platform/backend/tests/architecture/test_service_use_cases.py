@@ -50,33 +50,23 @@ PENDING_STRAY: dict[str, frozenset[str]] = {
     "table_maintenance": frozenset(
         {
             "table/apply_discovery_to_known_table.py",
-            "table/attention_policy_names.py",
             "table/discovery_decider.py",
             "table/known_table_outcome.py",
             "table/last_commit_of.py",
-            "table/load_catalog_table.py",
-            "table/raise_not_in_catalog.py",
             "table/register_discovered_table.py",
             "table/registration_outcome.py",
             "table/summary_int.py",
             "table/table_hint_action.py",
             "table/table_observation_from_gateway.py",
-            "table/table_output_fields.py",
-            "table_discovery_policy/discovery_rule_fields.py",
             "table_discovery_policy/discovery_rules_of.py",
             "table_discovery_policy/request_discovery_scan.py",
-            "table_discovery_policy/table_discovery_policy_output_fields.py",
-            "table_maintenance_policy/notify_policy_change.py",
-            "table_maintenance_policy/table_maintenance_policy_output_fields.py",
             "table_maintenance_run/gateway_job_of.py",
             "table_maintenance_run/require_run_operation.py",
-            "table_maintenance_run/table_maintenance_run_output_fields.py",
-            "table_reconciliation/table_reconciliation_output_fields.py",
         }
     ),
 }
 PENDING_LONELY_SHARED: dict[str, set[str]] = {
-    "table_maintenance": {"applied_policy_ref_of"},
+    "table_maintenance": set(),
     "catalog": set(),
 }
 

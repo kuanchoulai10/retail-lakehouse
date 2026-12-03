@@ -20,9 +20,9 @@ from context.table_maintenance.application.port.inbound.table_maintenance_policy
     DetachTableMaintenancePolicyUseCaseInput,
     DetachTableMaintenancePolicyUseCaseOutput,
 )
-from context.table_maintenance.application.service.shared import translate_domain_errors
-from context.table_maintenance.application.service.table_maintenance_policy.notify_policy_change import (
+from context.table_maintenance.application.service.shared import (
     notify_policy_change,
+    translate_domain_errors,
 )
 
 if TYPE_CHECKING:

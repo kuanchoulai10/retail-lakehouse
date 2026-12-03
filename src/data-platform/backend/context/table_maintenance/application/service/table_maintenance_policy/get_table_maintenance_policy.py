@@ -13,11 +13,9 @@ from context.table_maintenance.application.port.inbound.table_maintenance_policy
     GetTableMaintenancePolicyUseCaseInput,
     GetTableMaintenancePolicyUseCaseOutput,
 )
-from context.table_maintenance.application.service.shared import (
-    translate_domain_errors,
-)
-from context.table_maintenance.application.service.table_maintenance_policy.table_maintenance_policy_output_fields import (  # noqa: E501
+from context.table_maintenance.application.service.shared import (  # noqa: E501
     table_maintenance_policy_output_fields,
+    translate_domain_errors,
 )
 
 if TYPE_CHECKING:

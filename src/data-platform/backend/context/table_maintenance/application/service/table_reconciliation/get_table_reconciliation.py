@@ -11,7 +11,7 @@ from context.table_maintenance.application.port.inbound.table_reconciliation imp
     GetTableReconciliationUseCaseInput,
     GetTableReconciliationUseCaseOutput,
 )
-from context.table_maintenance.application.service.table_reconciliation.table_reconciliation_output_fields import (
+from context.table_maintenance.application.service.shared import (
     table_reconciliation_output_fields,
 )
 

@@ -53,9 +53,6 @@ from context.table_maintenance.application.service.table_maintenance_run.skip_ta
 from context.table_maintenance.application.service.table_maintenance_run.submit_maintenance_operation import (
     SubmitMaintenanceOperationService,
 )
-from context.table_maintenance.application.service.table_maintenance_run.table_maintenance_run_output_fields import (
-    table_maintenance_run_output_fields,
-)
 
 __all__ = [
     "CancelTableMaintenanceRunService",
@@ -75,5 +72,4 @@ __all__ = [
     "SubmitMaintenanceOperationService",
     "gateway_job_of",
     "require_run_operation",
-    "table_maintenance_run_output_fields",
 ]

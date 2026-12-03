@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from context.table_maintenance.application.service.table_discovery_policy.discovery_rule_fields import (
+from context.table_maintenance.application.service.shared.discovery_rule_fields import (
     discovery_rule_fields,
 )
 

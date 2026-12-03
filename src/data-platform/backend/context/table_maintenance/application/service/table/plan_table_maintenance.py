@@ -12,11 +12,13 @@ from context.table_maintenance.application.domain.model.shared import (
     OperationVerdict,
     PlannedOperation,
     TableId,
+    TableMaintenancePolicyId,
     TablePriority,
 )
 from context.table_maintenance.application.domain.model.table import (
     DEFAULT_OPERATION_COOLDOWNS,
     DEFAULT_PARTITION_SELECTION_SETTINGS,
+    AppliedPolicyRef,
     TableStatus,
 )
 from context.table_maintenance.application.domain.model.table_maintenance_policy import (
@@ -41,7 +43,7 @@ from context.table_maintenance.application.port.inbound.table_maintenance_policy
     ResolveApplicableTableMaintenancePolicyUseCaseOutput,
 )
 from context.table_maintenance.application.port.outbound.table import TableMetadataRef
-from context.table_maintenance.application.service.shared import applied_policy_ref_of, translate_domain_errors
+from context.table_maintenance.application.service.shared import policy_target_of, translate_domain_errors
 from context.table_maintenance.application.service.table.table_observation_from_gateway import (
     table_observation_from_gateway,
 )
@@ -166,7 +168,7 @@ class PlanTableMaintenanceService(PlanTableMaintenanceUseCase):
         The stored table is read again right before it is saved, since the catalog read in between
         is slow and a rename, unmanage or drop may land meanwhile; a table dropped by then is left.
         """
-        ref = applied_policy_ref_of(applied)
+        ref = _applied_policy_ref_of(applied)
         if not table.lift_attention_set_under_another_policy(ref, now):
             return
         stored = self._tables_repo.get(table.id)
@@ -284,6 +286,14 @@ class PlanTableMaintenanceService(PlanTableMaintenanceUseCase):
             return TablePriority(raw)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
+
+
+def _applied_policy_ref_of(applied: ResolveApplicableTableMaintenancePolicyUseCaseOutput) -> AppliedPolicyRef:
+    return AppliedPolicyRef(
+        policy_id=TableMaintenancePolicyId(applied.policy_id),
+        version=applied.version,
+        target=policy_target_of(applied.target),
+    )
 
 
 def _priority_of(table: Table, manual_priority: TablePriority | None) -> str:

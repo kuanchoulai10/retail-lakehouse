@@ -12,6 +12,8 @@ from context.table_maintenance.application.domain.model.shared import (
     ComputeSize,
     MaintenanceOperation,
     OverTargetPartition,
+    PolicyTarget,
+    PolicyTargetType,
     TableId,
     TableMaintenancePolicyId,
     TablePriority,
@@ -1131,6 +1133,66 @@ def test_plan_after_a_policy_change_plans_the_marked_operation(planner, tables_r
     _use_policy(policies, now, DEFAULT)
     assert _checks(_plan(planner, now))["rewrite_data_files"].verdict == "due"
     assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is None
+
+
+def test_a_mark_set_under_an_attached_policy_is_kept_by_its_id_version_and_typed_target(
+    planner, tables_repo, catalog, policies, catalogs_repo, namespaces_repo, now
+):
+    """An attached policy is referred to by its id, version and the target it is attached to, typed."""
+    table = _table(tables_repo, now)
+    _observe(catalog, now)
+    created = CreateTableMaintenancePolicyService(policies, clock=lambda: now).execute(
+        CreateTableMaintenancePolicyUseCaseInput(name="gold", content=DEFAULT.to_primitives())
+    )
+    AttachTableMaintenancePolicyService(
+        policies,
+        catalogs_repo,
+        namespaces_repo,
+        tables_repo,
+        catalog,
+        RecordingSendTableChangeGateway(),
+        clock=lambda: now,
+    ).execute(
+        AttachTableMaintenancePolicyUseCaseInput(target_type="namespace", path=("iceberg", "sales"), policy_name="gold")
+    )
+    marked = AppliedPolicyRef(
+        policy_id=TableMaintenancePolicyId(created.id),
+        version=1,
+        target=PolicyTarget(type=PolicyTargetType.NAMESPACE, path=("iceberg", "sales")),
+    )
+    table.mark_needs_attention(
+        OPS.REWRITE_DATA_FILES,
+        AttentionMark(
+            since=now,
+            reason="out of memory at size L",
+            policy=marked,
+            policy_name=TableMaintenancePolicyName(value="gold"),
+        ),
+        now,
+    )
+    tables_repo.update(table)
+    assert _checks(_plan(planner, now))["rewrite_data_files"].verdict == "needs_attention"
+    assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is not None
+
+
+def test_a_mark_set_under_the_platform_default_is_kept_without_a_target(planner, tables_repo, catalog, now):
+    """The platform default, attached to nothing, is referred to without a target."""
+    table = _table(tables_repo, now)
+    _observe(catalog, now)
+    marked = AppliedPolicyRef(policy_id=DEFAULT_POLICY_ID, version=1)
+    table.mark_needs_attention(
+        OPS.REWRITE_DATA_FILES,
+        AttentionMark(
+            since=now,
+            reason="out of memory at size L",
+            policy=marked,
+            policy_name=TableMaintenancePolicyName(value=DEFAULT_POLICY_NAME),
+        ),
+        now,
+    )
+    tables_repo.update(table)
+    assert _checks(_plan(planner, now))["rewrite_data_files"].verdict == "needs_attention"
+    assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is not None
 
 
 def test_a_plan_under_the_marking_policy_saves_nothing(planner, tables_repo, catalog, log, now):

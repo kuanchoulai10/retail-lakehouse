@@ -14,9 +14,6 @@ from context.table_maintenance.application.service.table_discovery_policy.delete
 from context.table_maintenance.application.service.table_discovery_policy.detach_table_discovery_policy import (  # noqa: E501
     DetachTableDiscoveryPolicyService,
 )
-from context.table_maintenance.application.service.table_discovery_policy.discovery_rule_fields import (
-    discovery_rule_fields,
-)
 from context.table_maintenance.application.service.table_discovery_policy.discovery_rules_of import (
     discovery_rules_of,
 )
@@ -35,9 +32,6 @@ from context.table_maintenance.application.service.table_discovery_policy.list_t
 from context.table_maintenance.application.service.table_discovery_policy.request_discovery_scan import (
     request_discovery_scan,
 )
-from context.table_maintenance.application.service.table_discovery_policy.table_discovery_policy_output_fields import (  # noqa: E501
-    table_discovery_policy_output_fields,
-)
 from context.table_maintenance.application.service.table_discovery_policy.update_table_discovery_policy import (
     UpdateTableDiscoveryPolicyService,
 )
@@ -52,8 +46,6 @@ __all__ = [
     "GetTableDiscoveryPolicyVersionService",
     "ListTableDiscoveryPoliciesService",
     "UpdateTableDiscoveryPolicyService",
-    "discovery_rule_fields",
     "discovery_rules_of",
     "request_discovery_scan",
-    "table_discovery_policy_output_fields",
 ]

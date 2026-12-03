@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
-from context.table_maintenance.application.service.shared.applied_policy_ref_of import (
-    applied_policy_ref_of,
+from context.table_maintenance.application.service.shared.attention_policy_names import (  # noqa: E501
+    attention_policy_names,
+)
+from context.table_maintenance.application.service.shared.discovery_rule_fields import (  # noqa: E501
+    discovery_rule_fields,
+)
+from context.table_maintenance.application.service.shared.notify_policy_change import (  # noqa: E501
+    notify_policy_change,
 )
 from context.table_maintenance.application.service.shared.policy_holders import (
     PolicyHolders,
@@ -17,6 +23,21 @@ from context.table_maintenance.application.service.shared.policy_target_from_req
 from context.table_maintenance.application.service.shared.policy_target_of import (
     policy_target_of,
 )
+from context.table_maintenance.application.service.shared.table_discovery_policy_output_fields import (  # noqa: E501
+    table_discovery_policy_output_fields,
+)
+from context.table_maintenance.application.service.shared.table_maintenance_policy_output_fields import (  # noqa: E501
+    table_maintenance_policy_output_fields,
+)
+from context.table_maintenance.application.service.shared.table_maintenance_run_output_fields import (  # noqa: E501
+    table_maintenance_run_output_fields,
+)
+from context.table_maintenance.application.service.shared.table_output_fields import (  # noqa: E501
+    table_output_fields,
+)
+from context.table_maintenance.application.service.shared.table_reconciliation_output_fields import (  # noqa: E501
+    table_reconciliation_output_fields,
+)
 from context.table_maintenance.application.service.shared.target_in_catalog import (
     target_in_catalog,
 )
@@ -26,7 +47,14 @@ from context.table_maintenance.application.service.shared.translate_domain_error
 
 __all__ = [
     "PolicyHolders",
-    "applied_policy_ref_of",
+    "discovery_rule_fields",
+    "table_discovery_policy_output_fields",
+    "table_maintenance_policy_output_fields",
+    "notify_policy_change",
+    "table_maintenance_run_output_fields",
+    "table_reconciliation_output_fields",
+    "table_output_fields",
+    "attention_policy_names",
     "policy_target_fields",
     "policy_target_from_request",
     "policy_target_of",

@@ -10,12 +10,10 @@ from context.table_maintenance.application.port.inbound.table import (
     ListTablesUseCaseInput,
     ListTablesUseCaseOutput,
 )
-from context.table_maintenance.application.service.shared import translate_domain_errors
-from context.table_maintenance.application.service.table.attention_policy_names import (
+from context.table_maintenance.application.service.shared import (
     attention_policy_names,
-)
-from context.table_maintenance.application.service.table.table_output_fields import (
     table_output_fields,
+    translate_domain_errors,
 )
 
 if TYPE_CHECKING:

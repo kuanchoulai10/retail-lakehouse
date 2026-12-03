@@ -14,10 +14,8 @@ from context.table_maintenance.application.port.inbound.table_discovery_policy i
     GetTableDiscoveryPolicyVersionUseCaseOutput,
 )
 from context.table_maintenance.application.service.shared import (
-    translate_domain_errors,
-)
-from context.table_maintenance.application.service.table_discovery_policy.discovery_rule_fields import (
     discovery_rule_fields,
+    translate_domain_errors,
 )
 
 if TYPE_CHECKING:

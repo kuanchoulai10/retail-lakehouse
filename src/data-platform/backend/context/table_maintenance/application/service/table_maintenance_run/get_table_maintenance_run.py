@@ -11,7 +11,7 @@ from context.table_maintenance.application.port.inbound.table_maintenance_run im
     GetTableMaintenanceRunUseCaseInput,
     GetTableMaintenanceRunUseCaseOutput,
 )
-from context.table_maintenance.application.service.table_maintenance_run.table_maintenance_run_output_fields import (
+from context.table_maintenance.application.service.shared import (
     table_maintenance_run_output_fields,
 )
 

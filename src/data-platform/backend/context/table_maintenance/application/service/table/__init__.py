@@ -5,9 +5,6 @@ from __future__ import annotations
 from context.table_maintenance.application.service.table.apply_discovery_to_known_table import (
     apply_discovery_to_known_table,
 )
-from context.table_maintenance.application.service.table.attention_policy_names import (
-    attention_policy_names,
-)
 from context.table_maintenance.application.service.table.discovery_decider import (
     DiscoveryDecider,
 )
@@ -38,17 +35,11 @@ from context.table_maintenance.application.service.table.list_table_metrics impo
 from context.table_maintenance.application.service.table.list_tables import (
     ListTablesService,
 )
-from context.table_maintenance.application.service.table.load_catalog_table import (
-    load_catalog_table,
-)
 from context.table_maintenance.application.service.table.plan_table_maintenance import (
     PlanTableMaintenanceService,
 )
 from context.table_maintenance.application.service.table.process_table_hint import (
     ProcessTableHintService,
-)
-from context.table_maintenance.application.service.table.raise_not_in_catalog import (
-    raise_not_in_catalog,
 )
 from context.table_maintenance.application.service.table.register_discovered_table import (
     register_discovered_table,
@@ -69,9 +60,6 @@ from context.table_maintenance.application.service.table.table_hint_action impor
 from context.table_maintenance.application.service.table.table_observation_from_gateway import (
     table_observation_from_gateway,
 )
-from context.table_maintenance.application.service.table.table_output_fields import (
-    table_output_fields,
-)
 from context.table_maintenance.application.service.table.trigger_table_maintenance import (
     TriggerTableMaintenanceService,
 )
@@ -83,7 +71,6 @@ __all__ = [
     "DiscoveryDecider",
     "KnownTableOutcome",
     "apply_discovery_to_known_table",
-    "attention_policy_names",
     "GetEffectivePoliciesService",
     "GetTableService",
     "GetTableCurrentMetricsService",
@@ -100,10 +87,7 @@ __all__ = [
     "TriggerTableMaintenanceService",
     "TriggerTableReconciliationService",
     "last_commit_of",
-    "load_catalog_table",
-    "raise_not_in_catalog",
     "register_discovered_table",
     "summary_int",
     "table_observation_from_gateway",
-    "table_output_fields",
 ]

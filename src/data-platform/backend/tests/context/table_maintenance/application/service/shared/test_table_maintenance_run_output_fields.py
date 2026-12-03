@@ -16,7 +16,7 @@ from context.table_maintenance.application.domain.model.table_maintenance_run im
     TableMaintenanceRun,
     TriggerType,
 )
-from context.table_maintenance.application.service.table_maintenance_run import table_maintenance_run_output_fields
+from context.table_maintenance.application.service.shared import table_maintenance_run_output_fields
 
 NOW = datetime(2026, 11, 24, 12, tzinfo=UTC)
 CONTENT = {

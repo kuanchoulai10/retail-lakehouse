@@ -11,10 +11,8 @@ from context.table_maintenance.application.port.inbound.table import (
     GetTableUseCaseInput,
     GetTableUseCaseOutput,
 )
-from context.table_maintenance.application.service.table.attention_policy_names import (
+from context.table_maintenance.application.service.shared import (
     attention_policy_names,
-)
-from context.table_maintenance.application.service.table.table_output_fields import (
     table_output_fields,
 )
 

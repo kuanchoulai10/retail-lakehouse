@@ -15,14 +15,12 @@ from context.table_maintenance.application.port.inbound.table_discovery_policy i
     CreateTableDiscoveryPolicyUseCaseInput,
     CreateTableDiscoveryPolicyUseCaseOutput,
 )
-from context.table_maintenance.application.service.shared import (
+from context.table_maintenance.application.service.shared import (  # noqa: E501
+    table_discovery_policy_output_fields,
     translate_domain_errors,
 )
 from context.table_maintenance.application.service.table_discovery_policy.discovery_rules_of import (
     discovery_rules_of,
-)
-from context.table_maintenance.application.service.table_discovery_policy.table_discovery_policy_output_fields import (  # noqa: E501
-    table_discovery_policy_output_fields,
 )
 
 if TYPE_CHECKING:

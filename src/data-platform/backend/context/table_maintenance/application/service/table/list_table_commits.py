@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
+from context.table_maintenance.application.domain.model.shared import TableId
+from context.table_maintenance.application.exceptions import NotFoundError
 from context.table_maintenance.application.port.inbound.table import (
     ListTableCommitsUseCase,
     ListTableCommitsUseCaseInput,
@@ -12,22 +14,31 @@ from context.table_maintenance.application.port.inbound.table import (
 )
 from context.table_maintenance.application.port.outbound.table import (
     TableCommitSelection,
-)
-from context.table_maintenance.application.service.table.load_catalog_table import (
-    load_catalog_table,
-)
-from context.table_maintenance.application.service.table.raise_not_in_catalog import (
-    raise_not_in_catalog,
+    TableMetadataRef,
 )
 from context.table_maintenance.application.service.table.summary_int import summary_int
 
 if TYPE_CHECKING:
     from typing import Any
 
+    from context.table_maintenance.application.domain.model.table import Table
     from context.table_maintenance.application.port.outbound.table import (
         ReadTableMetadataGateway,
         TablesRepo,
     )
+
+
+def _load_catalog_table(tables_repo: TablesRepo, uuid: str) -> tuple[Table, TableMetadataRef]:
+    table = tables_repo.get(TableId(uuid))
+    if table is None:
+        raise NotFoundError(f"table {uuid} not found")
+    name = table.name
+    return table, TableMetadataRef(name.catalog, name.namespace, name.table)
+
+
+def _raise_not_in_catalog(table: Table) -> NoReturn:
+    name = table.name
+    raise NotFoundError(f"table {name.catalog}.{name.namespace}.{name.table} is not in the catalog")
 
 
 def _to_item(commit: dict[str, Any]) -> ListTableCommitsUseCaseOutput.Commit:
@@ -59,7 +70,7 @@ class ListTableCommitsService(ListTableCommitsUseCase):
 
     def execute(self, request: ListTableCommitsUseCaseInput) -> ListTableCommitsUseCaseOutput:
         """Return the commits or raise NotFoundError."""
-        table, ref = load_catalog_table(self._tables_repo, request.uuid)
+        table, ref = _load_catalog_table(self._tables_repo, request.uuid)
         page = self._catalog_gateway.list_commits(
             ref,
             TableCommitSelection(
@@ -70,7 +81,7 @@ class ListTableCommitsService(ListTableCommitsUseCase):
             ),
         )
         if page is None or page.table_uuid != table.id.value:
-            raise_not_in_catalog(table)
+            _raise_not_in_catalog(table)
         return ListTableCommitsUseCaseOutput(
             items=tuple(_to_item(commit) for commit in page.commits),
             truncated=page.truncated,

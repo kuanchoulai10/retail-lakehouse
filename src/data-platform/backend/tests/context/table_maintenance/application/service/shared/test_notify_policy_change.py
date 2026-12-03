@@ -23,13 +23,13 @@ from context.table_maintenance.application.port.outbound.table import (
     SendTableChangeGateway,
     SendTableChangeGatewayInput,
 )
+from context.table_maintenance.application.service.shared import notify_policy_change
 from context.table_maintenance.application.service.table_maintenance_policy import (
     AttachTableMaintenancePolicyService,
     CreateTableMaintenancePolicyService,
     DetachTableMaintenancePolicyService,
     EnsureDefaultTableMaintenancePolicyService,
     UpdateTableMaintenancePolicyService,
-    notify_policy_change,
 )
 from tests.context.table_maintenance.discovery_decision_samples import MANAGED, UNMANAGED
 from tests.context.table_maintenance.fakes.fake_read_table_metadata_gateway import (

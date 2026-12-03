@@ -9,7 +9,7 @@ from context.table_maintenance.application.port.inbound.table_discovery_policy i
     ListTableDiscoveryPoliciesUseCaseInput,
     ListTableDiscoveryPoliciesUseCaseOutput,
 )
-from context.table_maintenance.application.service.table_discovery_policy.table_discovery_policy_output_fields import (  # noqa: E501
+from context.table_maintenance.application.service.shared import (  # noqa: E501
     table_discovery_policy_output_fields,
 )
 

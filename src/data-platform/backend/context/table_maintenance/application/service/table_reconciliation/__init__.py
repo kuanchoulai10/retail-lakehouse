@@ -14,14 +14,10 @@ from context.table_maintenance.application.service.table_reconciliation.list_tab
 from context.table_maintenance.application.service.table_reconciliation.record_table_reconciliation import (
     RecordTableReconciliationService,
 )
-from context.table_maintenance.application.service.table_reconciliation.table_reconciliation_output_fields import (
-    table_reconciliation_output_fields,
-)
 
 __all__ = [
     "GetTableReconciliationService",
     "IssueTableReconciliationIdService",
     "ListTableReconciliationsService",
     "RecordTableReconciliationService",
-    "table_reconciliation_output_fields",
 ]
