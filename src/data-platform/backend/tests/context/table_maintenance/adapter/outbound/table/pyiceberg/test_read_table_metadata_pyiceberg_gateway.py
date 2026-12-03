@@ -492,7 +492,7 @@ def test_list_commits_newest_first_with_limit(catalog: SqlCatalog, gateway: Read
     assert page.commits[0]["operation"] == "append"
     assert page.commits[0]["summary"]["operation"] == "append"
     assert page.commits[0]["writer"] == "unknown"
-    assert datetime.fromisoformat(page.commits[0]["committed_at"]).tzinfo is not None
+    assert page.commits[0]["committed_at"].tzinfo is not None
 
 
 def test_list_commits_carry_the_schema_id_each_was_written_with(
@@ -584,7 +584,7 @@ def test_list_commits_since(catalog: SqlCatalog, gateway: ReadTableMetadataPyIce
     everything = gateway.list_commits(_ref(), TableCommitSelection(limit=10))
     assert everything is not None
     assert everything.truncated is False
-    second = datetime.fromisoformat(everything.commits[1]["committed_at"])
+    second = everything.commits[1]["committed_at"]
 
     page = gateway.list_commits(_ref(), TableCommitSelection(limit=10, since=second))
 
@@ -600,7 +600,7 @@ def test_list_commits_before(catalog: SqlCatalog, gateway: ReadTableMetadataPyIc
         table.append(_rows([day], day=day))
     everything = gateway.list_commits(_ref(), TableCommitSelection(limit=10))
     assert everything is not None
-    newest = datetime.fromisoformat(everything.commits[0]["committed_at"])
+    newest = everything.commits[0]["committed_at"]
 
     page = gateway.list_commits(_ref(), TableCommitSelection(limit=10, before=newest))
 

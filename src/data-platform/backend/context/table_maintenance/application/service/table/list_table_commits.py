@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import TYPE_CHECKING, NoReturn
 
 from context.table_maintenance.application.domain.model.shared import TableId
@@ -44,7 +43,7 @@ def _to_item(commit: dict[str, Any]) -> ListTableCommitsUseCaseOutput.Commit:
     return ListTableCommitsUseCaseOutput.Commit(
         snapshot_id=commit["snapshot_id"],
         parent_id=commit["parent_id"],
-        committed_at=datetime.fromisoformat(commit["committed_at"]),
+        committed_at=commit["committed_at"],
         operation=commit["operation"],
         writer=commit["writer"],
         schema_id=commit["schema_id"],

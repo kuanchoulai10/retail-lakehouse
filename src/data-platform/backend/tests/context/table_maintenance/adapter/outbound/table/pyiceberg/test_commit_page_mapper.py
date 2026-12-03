@@ -1,7 +1,8 @@
-"""Test the counters the commit page mapper parses from each snapshot's summary."""
+"""Test what the commit page mapper reads from each snapshot: its commit time and its summary's counters."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -36,6 +37,14 @@ def _commit(summary: dict[str, str]) -> dict[str, Any]:
     table = SimpleNamespace(metadata=SimpleNamespace(table_uuid="u-1", snapshots=[snapshot]))
     (commit,) = commit_page_from_table(cast("Table", table), TableCommitSelection(limit=1)).commits
     return commit
+
+
+def test_the_commit_time_is_an_aware_utc_datetime() -> None:
+    """``committed_at`` is the snapshot's timestamp as a ``datetime`` in UTC, not text."""
+    committed_at = _commit({})["committed_at"]
+    assert isinstance(committed_at, datetime)
+    assert committed_at.tzinfo is UTC
+    assert committed_at == datetime(2025, 10, 24, 12, 0, tzinfo=UTC)
 
 
 def test_numeric_value_is_parsed() -> None:

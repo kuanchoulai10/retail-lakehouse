@@ -66,7 +66,7 @@ def _commit(snapshot: Snapshot) -> dict[str, object]:
     return {
         "snapshot_id": snapshot.snapshot_id,
         "parent_id": snapshot.parent_snapshot_id,
-        "committed_at": datetime.fromtimestamp(snapshot.timestamp_ms / 1000, tz=UTC).isoformat(),
+        "committed_at": datetime.fromtimestamp(snapshot.timestamp_ms / 1000, tz=UTC),
         "operation": operation,
         "schema_id": snapshot.schema_id,
         "summary": summary,

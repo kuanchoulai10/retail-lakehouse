@@ -35,7 +35,7 @@ def _commit(summary: dict[str, str], **overrides):
     commit = {
         "snapshot_id": 7,
         "parent_id": 6,
-        "committed_at": "2026-10-24T12:00:00+00:00",
+        "committed_at": datetime(2026, 10, 24, 12, 0, tzinfo=UTC),
         "operation": "append",
         "summary": summary,
         "writer": "unknown",
