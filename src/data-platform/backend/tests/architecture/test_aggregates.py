@@ -20,8 +20,6 @@ CONCRETE_CONTEXT_MARKERS = (
     "context.catalog",
     "context/catalog",
 )
-# Pending lists keyed by context, which every context's test indexes, so none is skipped (KCL-120 Task 7 deletes them).
-PENDING_LIST_FILES = frozenset({"test_service_use_cases.py"})
 
 WIDGET = '''"""Widget aggregate."""
 
@@ -122,7 +120,7 @@ def test_architecture_tests_name_no_context():
     offenders = [
         f"{path.name}: {marker}"
         for path in sorted(ARCHITECTURE_TESTS.glob("*.py"))
-        if path.name != Path(__file__).name and path.name not in PENDING_LIST_FILES
+        if path.name != Path(__file__).name
         for marker in CONCRETE_CONTEXT_MARKERS
         if marker in path.read_text()
     ]

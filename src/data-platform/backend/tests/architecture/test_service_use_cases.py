@@ -26,16 +26,6 @@ from tests.architecture.service_use_cases import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-# Pending moves (KCL-120). Each task removes what it re-homes; Task 7 deletes these constants.
-PENDING_STRAY: dict[str, frozenset[str]] = {
-    "catalog": frozenset(),
-    "table_maintenance": frozenset(),
-}
-PENDING_LONELY_SHARED: dict[str, set[str]] = {
-    "table_maintenance": set(),
-    "catalog": set(),
-}
-
 MIN_USE_CASE_FILES = 25
 
 # --- Fixture context: one aggregate ``widget`` with use cases ``make_widget`` and ``scrap_widget`` ---
@@ -386,13 +376,9 @@ def test_the_scan_is_not_empty(context: str):
 
 @pytest.mark.parametrize("context", context_names())
 def test_service_files_are_use_cases(context: str):
-    """Every file under ``service/<aggregate>/`` is one use-case implementation, apart from the pending list."""
+    """Every file under ``service/<aggregate>/`` is one use-case implementation."""
     stray = stray_service_files(context_dir(context), context_module(context))
-    pending = PENDING_STRAY[context]
-    assert stray == pending, (
-        f"{context}: new stray files {sorted(stray - pending)}; "
-        f"fixed files still listed as pending {sorted(pending - stray)}"
-    )
+    assert stray == set(), f"{context}: stray files {sorted(stray)}"
 
 
 @pytest.mark.parametrize("context", context_names())
@@ -403,6 +389,6 @@ def test_use_cases_and_services_are_one_to_one(context: str):
 
 @pytest.mark.parametrize("context", context_names())
 def test_shared_modules_are_shared(context: str):
-    """Every ``service/shared/`` module is used by two or more use cases, apart from the pending list."""
+    """Every ``service/shared/`` module is used by two or more use cases."""
     lonely = lonely_shared_modules(context_dir(context), context_module(context))
-    assert set(lonely) == PENDING_LONELY_SHARED[context], f"{context}: lonely shared modules {lonely}"
+    assert lonely == {}, f"{context}: lonely shared modules {lonely}"

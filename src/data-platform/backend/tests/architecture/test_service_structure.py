@@ -23,7 +23,6 @@ import pytest
 
 from base import EventHandler, UseCase
 from tests.architecture.contexts import BACKEND, context_dir, context_names
-from tests.architecture.test_service_use_cases import PENDING_STRAY
 
 # Known verbs for service naming. This is a pre-defined allowlist, not an
 # exhaustive restriction. If a new verb is legitimate, add it here.
@@ -81,13 +80,13 @@ KNOWN_VERBS = {
 
 
 def _all_modules() -> list[tuple[str, Path]]:
-    """Return (dotted module path, file path) for each service module, leaving out ``shared/`` and pending strays."""
+    """Return (dotted module path, file path) for each service module, leaving out ``shared/``."""
     result: list[tuple[str, Path]] = []
     for name in context_names():
         service_dir = context_dir(name) / "application" / "service"
         for py_file in sorted(service_dir.rglob("*.py")):
             key = py_file.relative_to(service_dir).as_posix()
-            if py_file.name == "__init__.py" or key.split("/")[0] == "shared" or key in PENDING_STRAY[name]:
+            if py_file.name == "__init__.py" or key.split("/")[0] == "shared":
                 continue
             result.append((_dotted(py_file), py_file))
     return result
