@@ -1,0 +1,404 @@
+"""Guard tests: every file under ``application/service/<aggregate>/`` is exactly one use-case implementation.
+
+Three rules, each checked by reading source with ``ast``:
+  1. A service module holds one public definition, a class whose base is a
+     ``*UseCase`` ABC of the inbound port of the same aggregate.
+  2. Use-case ABCs and service classes pair one to one.
+  3. Each ``service/shared/`` module is used by at least two use-case modules,
+     directly or through another ``shared/`` module.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from tests.architecture.contexts import context_dir, context_module, context_names
+from tests.architecture.fixture_context import build_fixture_context
+from tests.architecture.service_use_cases import (
+    implementation_mismatches,
+    lonely_shared_modules,
+    stray_service_files,
+    use_case_service_files,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+# Pending moves (KCL-120). Each task removes what it re-homes; Task 7 deletes these constants.
+PENDING_STRAY: dict[str, frozenset[str]] = {
+    "catalog": frozenset(
+        {
+            "catalog/catalog_id_from_name.py",
+            "catalog/catalog_output_fields.py",
+            "catalog/connection_config_from_request.py",
+            "catalog/storage_config_from_request.py",
+            "generic_table/generic_table_id_from_parts.py",
+            "generic_table/generic_table_output_fields.py",
+            "namespace/namespace_id_from_parts.py",
+            "table/load_table.py",
+            "table/load_table_and_catalog.py",
+            "table/partition_spec_from_request.py",
+            "table/table_id_from_parts.py",
+            "table/table_output_fields.py",
+            "table/table_property_output_fields.py",
+            "view/view_id_from_parts.py",
+            "view/view_output_fields.py",
+        }
+    ),
+    "table_maintenance": frozenset(
+        {
+            "table/apply_discovery_to_known_table.py",
+            "table/attention_policy_names.py",
+            "table/discovery_decider.py",
+            "table/known_table_outcome.py",
+            "table/last_commit_of.py",
+            "table/load_catalog_table.py",
+            "table/raise_not_in_catalog.py",
+            "table/register_discovered_table.py",
+            "table/registration_outcome.py",
+            "table/summary_int.py",
+            "table/table_hint_action.py",
+            "table/table_observation_from_gateway.py",
+            "table/table_output_fields.py",
+            "table_discovery_policy/discovery_rule_fields.py",
+            "table_discovery_policy/discovery_rules_of.py",
+            "table_discovery_policy/request_discovery_scan.py",
+            "table_discovery_policy/table_discovery_policy_output_fields.py",
+            "table_maintenance_policy/notify_policy_change.py",
+            "table_maintenance_policy/table_maintenance_policy_output_fields.py",
+            "table_maintenance_run/gateway_job_of.py",
+            "table_maintenance_run/require_run_operation.py",
+            "table_maintenance_run/table_maintenance_run_output_fields.py",
+            "table_reconciliation/table_reconciliation_output_fields.py",
+        }
+    ),
+}
+PENDING_LONELY_SHARED: dict[str, set[str]] = {
+    "table_maintenance": {"applied_policy_ref_of"},
+    "catalog": set(),
+}
+
+MIN_USE_CASE_FILES = 25
+
+# --- Fixture context: one aggregate ``widget`` with use cases ``make_widget`` and ``scrap_widget`` ---
+
+_PORT = "application/port/inbound/widget"
+_SERVICE = "application/service/widget"
+_SHARED = "application/service/shared"
+
+_USE_CASE = '''"""Define the {name}UseCase port."""
+
+from __future__ import annotations
+
+from base import UseCase
+from PKG.application.port.inbound.widget.{stem}.input import {name}UseCaseInput
+from PKG.application.port.inbound.widget.{stem}.output import {name}UseCaseOutput
+
+
+class {name}UseCase(UseCase[{name}UseCaseInput, {name}UseCaseOutput]):
+    """{name}."""
+'''
+_INPUT = '''"""Define the {name}UseCaseInput."""
+
+from __future__ import annotations
+
+from base import UseCaseInput
+
+
+class {name}UseCaseInput(UseCaseInput):
+    """{name} input."""
+'''
+_OUTPUT = '''"""Define the {name}UseCaseOutput."""
+
+from __future__ import annotations
+
+from base import UseCaseOutput
+
+
+class {name}UseCaseOutput(UseCaseOutput):
+    """{name} output."""
+'''
+_SERVICE_SOURCE = '''"""Define the {service}."""
+
+from __future__ import annotations
+
+from PKG.application.port.inbound.widget import {name}UseCase
+{imports}
+
+class {service}({name}UseCase):
+    """{service}."""
+{extra}'''
+
+
+def _port(stem: str, name: str) -> dict[str, str]:
+    return {
+        f"{_PORT}/{stem}/use_case.py": _USE_CASE.format(stem=stem, name=name),
+        f"{_PORT}/{stem}/input.py": _INPUT.format(name=name),
+        f"{_PORT}/{stem}/output.py": _OUTPUT.format(name=name),
+    }
+
+
+def _service(name: str, *, service: str | None = None, imports: str = "", extra: str = "") -> str:
+    return _SERVICE_SOURCE.format(name=name, service=service or f"{name}Service", imports=imports, extra=extra)
+
+
+_MAKE_PORT = _port("make_widget", "MakeWidget")
+_SCRAP_PORT = _port("scrap_widget", "ScrapWidget")
+
+
+def _widget_context(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
+    """Build a fixture context holding ``files``, with ``PKG`` in each source replaced by its package name."""
+    package = build_fixture_context(tmp_path, dict.fromkeys(files, ""))
+    root = tmp_path / package
+    for relative, source in files.items():
+        (root / relative).write_text(source.replace("PKG", package))
+    return root, package
+
+
+# --- Self-tests: stray service files ---
+
+
+def test_a_use_case_file_is_not_stray(tmp_path: Path):
+    """A service file defining only a service of its aggregate's use case is not stray."""
+    root, package = _widget_context(tmp_path, {**_MAKE_PORT, f"{_SERVICE}/make_widget.py": _service("MakeWidget")})
+
+    assert stray_service_files(root, package) == set()
+    assert use_case_service_files(root, package) == {"widget/make_widget.py"}
+
+
+def test_a_helper_function_file_is_stray(tmp_path: Path):
+    """A service file holding a helper function is stray."""
+    helper = (
+        '"""Fields."""\n\nfrom __future__ import annotations\n\n\n'
+        "def widget_fields(widget: object) -> dict:\n    return {}\n"
+    )
+    root, package = _widget_context(
+        tmp_path,
+        {
+            **_MAKE_PORT,
+            f"{_SERVICE}/make_widget.py": _service("MakeWidget"),
+            f"{_SERVICE}/widget_fields.py": helper,
+        },
+    )
+
+    assert stray_service_files(root, package) == {"widget/widget_fields.py"}
+
+
+def test_a_second_public_class_makes_a_use_case_file_stray(tmp_path: Path):
+    """A service with a second public class is stray; a private second class is allowed."""
+    root, package = _widget_context(
+        tmp_path,
+        {
+            **_MAKE_PORT,
+            **_SCRAP_PORT,
+            f"{_SERVICE}/make_widget.py": _service("MakeWidget", extra="\n\nclass Outcome:\n    pass\n"),
+            f"{_SERVICE}/scrap_widget.py": _service("ScrapWidget", extra="\n\nclass _Outcome:\n    pass\n"),
+        },
+    )
+
+    assert stray_service_files(root, package) == {"widget/make_widget.py"}
+
+
+def test_a_class_with_another_base_is_stray(tmp_path: Path):
+    """A lone public class that implements no use case of its aggregate is stray."""
+    decider = '"""Decide."""\n\nfrom __future__ import annotations\n\n\nclass WidgetDecider:\n    pass\n'
+    root, package = _widget_context(tmp_path, {**_MAKE_PORT, f"{_SERVICE}/widget_decider.py": decider})
+
+    assert stray_service_files(root, package) == {"widget/widget_decider.py"}
+
+
+def test_a_service_of_another_aggregates_use_case_is_stray(tmp_path: Path):
+    """A service filed under ``widget/`` that implements a ``gadget`` use case is stray."""
+    gadget_port = {
+        key.replace("/widget/make_widget/", "/gadget/make_gadget/"): source.replace(
+            "widget.make_widget", "gadget.make_gadget"
+        ).replace("MakeWidget", "MakeGadget")
+        for key, source in _MAKE_PORT.items()
+    }
+    service = _service("MakeGadget").replace("inbound.widget import", "inbound.gadget import")
+    root, package = _widget_context(tmp_path, {**gadget_port, f"{_SERVICE}/make_gadget.py": service})
+
+    assert stray_service_files(root, package) == {"widget/make_gadget.py"}
+
+
+def test_a_shared_module_is_never_stray(tmp_path: Path):
+    """``service/shared/`` holds helpers by design, so its modules are not scanned as use cases."""
+    loader = '"""Load."""\n\nfrom __future__ import annotations\n\n\ndef widget_loader() -> None:\n    pass\n'
+    root, package = _widget_context(tmp_path, {**_MAKE_PORT, f"{_SHARED}/widget_loader.py": loader})
+
+    assert stray_service_files(root, package) == set()
+
+
+# --- Self-tests: use cases and services pair one to one ---
+
+
+def test_a_port_without_a_service_is_a_mismatch(tmp_path: Path):
+    """A use-case ABC that no service implements is reported."""
+    root, package = _widget_context(
+        tmp_path, {**_MAKE_PORT, **_SCRAP_PORT, f"{_SERVICE}/make_widget.py": _service("MakeWidget")}
+    )
+
+    assert implementation_mismatches(root, package) == ["widget/scrap_widget: ScrapWidgetUseCase has 0 services"]
+
+
+def test_two_services_of_one_port_are_a_mismatch(tmp_path: Path):
+    """A use-case ABC that two services implement is reported, naming both."""
+    root, package = _widget_context(
+        tmp_path,
+        {
+            **_MAKE_PORT,
+            f"{_SERVICE}/make_widget.py": _service("MakeWidget"),
+            f"{_SERVICE}/make_widget_again.py": _service("MakeWidget", service="MakeWidgetAgainService"),
+        },
+    )
+
+    assert implementation_mismatches(root, package) == [
+        "widget/make_widget: MakeWidgetUseCase has 2 services: "
+        "widget/make_widget.py:MakeWidgetService, widget/make_widget_again.py:MakeWidgetAgainService"
+    ]
+
+
+def test_one_service_of_two_ports_is_a_mismatch(tmp_path: Path):
+    """A service class that implements two use-case ABCs is reported."""
+    both = (
+        '"""Both."""\n\nfrom __future__ import annotations\n\n'
+        "from PKG.application.port.inbound.widget import MakeWidgetUseCase, ScrapWidgetUseCase\n\n\n"
+        "class MakeAndScrapWidgetService(MakeWidgetUseCase, ScrapWidgetUseCase):\n    pass\n"
+    )
+    root, package = _widget_context(
+        tmp_path, {**_MAKE_PORT, **_SCRAP_PORT, f"{_SERVICE}/make_and_scrap_widget.py": both}
+    )
+
+    assert implementation_mismatches(root, package) == [
+        "widget/make_and_scrap_widget.py: MakeAndScrapWidgetService implements 2 use cases: "
+        "MakeWidgetUseCase, ScrapWidgetUseCase"
+    ]
+
+
+def test_matching_ports_and_services_are_not_a_mismatch(tmp_path: Path):
+    """Each ABC with exactly one service, and each service with one ABC, gives no mismatch."""
+    root, package = _widget_context(
+        tmp_path,
+        {
+            **_MAKE_PORT,
+            **_SCRAP_PORT,
+            f"{_SERVICE}/make_widget.py": _service("MakeWidget"),
+            f"{_SERVICE}/scrap_widget.py": _service("ScrapWidget"),
+        },
+    )
+
+    assert implementation_mismatches(root, package) == []
+
+
+# --- Self-tests: shared modules are shared ---
+
+_LOADER = '"""Load."""\n\nfrom __future__ import annotations\n\n\ndef widget_loader() -> None:\n    pass\n'
+_CACHE = (
+    '"""Cache."""\n\nfrom __future__ import annotations\n\n'
+    "from PKG.application.service.shared.widget_loader import widget_loader\n\n\n"
+    "class WidgetCache:\n    def load(self) -> None:\n        widget_loader()\n"
+)
+
+
+def test_a_shared_module_used_by_one_use_case_is_lonely(tmp_path: Path):
+    """A shared module imported by a single use-case module is reported with its count."""
+    root, package = _widget_context(
+        tmp_path,
+        {
+            **_MAKE_PORT,
+            **_SCRAP_PORT,
+            f"{_SHARED}/widget_loader.py": _LOADER,
+            f"{_SERVICE}/make_widget.py": _service(
+                "MakeWidget", imports="from PKG.application.service.shared import widget_loader\n"
+            ),
+            f"{_SERVICE}/scrap_widget.py": _service("ScrapWidget"),
+        },
+    )
+
+    assert lonely_shared_modules(root, package) == {"widget_loader": 1}
+
+
+def test_a_shared_module_used_through_another_shared_module_counts_both_users(tmp_path: Path):
+    """A shared module reached only through another shared module counts that module's users."""
+    imports = "from PKG.application.service.shared import WidgetCache\n"
+    root, package = _widget_context(
+        tmp_path,
+        {
+            **_MAKE_PORT,
+            **_SCRAP_PORT,
+            f"{_SHARED}/widget_loader.py": _LOADER,
+            f"{_SHARED}/widget_cache.py": _CACHE,
+            f"{_SERVICE}/make_widget.py": _service("MakeWidget", imports=imports),
+            f"{_SERVICE}/scrap_widget.py": _service("ScrapWidget", imports=imports),
+        },
+    )
+
+    assert lonely_shared_modules(root, package) == {}
+
+
+def test_a_stray_helper_is_not_a_user_of_a_shared_module(tmp_path: Path):
+    """Only use-case modules count as users; a stray helper importing a shared module does not."""
+    helper = (
+        '"""Fields."""\n\nfrom __future__ import annotations\n\n'
+        "from PKG.application.service.shared import widget_loader\n\n\n"
+        "def widget_fields() -> None:\n    widget_loader()\n"
+    )
+    root, package = _widget_context(
+        tmp_path,
+        {
+            **_MAKE_PORT,
+            f"{_SHARED}/widget_loader.py": _LOADER,
+            f"{_SERVICE}/make_widget.py": _service(
+                "MakeWidget", imports="from PKG.application.service.shared import widget_loader\n"
+            ),
+            f"{_SERVICE}/widget_fields.py": helper,
+        },
+    )
+
+    assert lonely_shared_modules(root, package) == {"widget_loader": 1}
+
+
+def test_an_unused_shared_module_is_lonely_with_zero(tmp_path: Path):
+    """A shared module nobody imports is reported with a count of zero."""
+    root, package = _widget_context(
+        tmp_path,
+        {**_MAKE_PORT, f"{_SHARED}/widget_loader.py": _LOADER, f"{_SERVICE}/make_widget.py": _service("MakeWidget")},
+    )
+
+    assert lonely_shared_modules(root, package) == {"widget_loader": 0}
+
+
+# --- The real contexts ---
+
+
+@pytest.mark.parametrize("context", context_names())
+def test_the_scan_is_not_empty(context: str):
+    """Each context has enough use-case service files that the scan cannot have silently missed them."""
+    found = use_case_service_files(context_dir(context), context_module(context))
+    assert len(found) >= MIN_USE_CASE_FILES, f"{context}: only {len(found)} use-case service files found"
+
+
+@pytest.mark.parametrize("context", context_names())
+def test_service_files_are_use_cases(context: str):
+    """Every file under ``service/<aggregate>/`` is one use-case implementation, apart from the pending list."""
+    stray = stray_service_files(context_dir(context), context_module(context))
+    pending = PENDING_STRAY[context]
+    assert stray == pending, (
+        f"{context}: new stray files {sorted(stray - pending)}; "
+        f"fixed files still listed as pending {sorted(pending - stray)}"
+    )
+
+
+@pytest.mark.parametrize("context", context_names())
+def test_use_cases_and_services_are_one_to_one(context: str):
+    """Every use-case ABC has exactly one service, and every service implements exactly one ABC."""
+    assert implementation_mismatches(context_dir(context), context_module(context)) == []
+
+
+@pytest.mark.parametrize("context", context_names())
+def test_shared_modules_are_shared(context: str):
+    """Every ``service/shared/`` module is used by two or more use cases, apart from the pending list."""
+    lonely = lonely_shared_modules(context_dir(context), context_module(context))
+    assert set(lonely) == PENDING_LONELY_SHARED[context], f"{context}: lonely shared modules {lonely}"

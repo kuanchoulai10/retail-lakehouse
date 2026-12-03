@@ -23,57 +23,7 @@ import pytest
 
 from base import EventHandler, UseCase
 from tests.architecture.contexts import BACKEND, context_dir, context_names
-
-# Files that are utilities, not services — excluded from service rules
-UTILITY_FILES = {
-    "event_serializer.py",
-    "table_properties_serializer.py",
-    "translate_domain_errors.py",
-    "table_maintenance_policy_output_fields.py",
-    "table_discovery_policy_output_fields.py",
-    "discovery_rules_of.py",
-    "discovery_rule_fields.py",
-    "request_discovery_scan.py",
-    "policy_target_from_request.py",
-    "policy_holders.py",
-    "policy_target_fields.py",
-    "notify_policy_change.py",
-    "target_in_catalog.py",
-    "table_output_fields.py",
-    "attention_policy_names.py",
-    "table_maintenance_run_output_fields.py",
-    "table_reconciliation_output_fields.py",
-    "gateway_job_of.py",
-    "require_run_operation.py",
-    "compaction_share.py",
-    "table_observation_from_gateway.py",
-    "register_discovered_table.py",
-    "discovery_decider.py",
-    "registration_outcome.py",
-    "apply_discovery_to_known_table.py",
-    "known_table_outcome.py",
-    "table_hint_action.py",
-    "load_catalog_table.py",
-    "raise_not_in_catalog.py",
-    "summary_int.py",
-    "catalog_output_fields.py",
-    "connection_config_from_request.py",
-    "storage_config_from_request.py",
-    "catalog_id_from_name.py",
-    "namespace_id_from_parts.py",
-    "table_id_from_parts.py",
-    "partition_spec_from_request.py",
-    "generic_table_id_from_parts.py",
-    "generic_table_output_fields.py",
-    "view_id_from_parts.py",
-    "view_output_fields.py",
-    "applied_policy_ref_of.py",
-    "policy_target_of.py",
-    "last_commit_of.py",
-    "table_property_output_fields.py",
-    "load_table_and_catalog.py",
-    "load_table.py",
-}
+from tests.architecture.test_service_use_cases import PENDING_STRAY
 
 # Known verbs for service naming. This is a pre-defined allowlist, not an
 # exhaustive restriction. If a new verb is legitimate, add it here.
@@ -131,22 +81,21 @@ KNOWN_VERBS = {
 
 
 def _all_modules() -> list[tuple[str, Path]]:
-    """Return (dotted module path, file path) for all non-utility .py files."""
+    """Return (dotted module path, file path) for each service module, leaving out ``shared/`` and pending strays."""
     result: list[tuple[str, Path]] = []
-    service_files = (
-        py_file
-        for name in context_names()
-        for py_file in sorted((context_dir(name) / "application" / "service").rglob("*.py"))
-    )
-    for py_file in service_files:
-        if py_file.name == "__init__.py":
-            continue
-        if py_file.name in UTILITY_FILES:
-            continue
-        relative = py_file.relative_to(BACKEND)
-        module_path = str(relative.with_suffix("")).replace("/", ".")
-        result.append((module_path, py_file))
+    for name in context_names():
+        service_dir = context_dir(name) / "application" / "service"
+        for py_file in sorted(service_dir.rglob("*.py")):
+            key = py_file.relative_to(service_dir).as_posix()
+            if py_file.name == "__init__.py" or key.split("/")[0] == "shared" or key in PENDING_STRAY[name]:
+                continue
+            result.append((_dotted(py_file), py_file))
     return result
+
+
+def _dotted(py_file: Path) -> str:
+    """Return the dotted module path of a backend file."""
+    return ".".join(py_file.relative_to(BACKEND).with_suffix("").parts)
 
 
 def _service_modules() -> list[tuple[str, Path]]:
