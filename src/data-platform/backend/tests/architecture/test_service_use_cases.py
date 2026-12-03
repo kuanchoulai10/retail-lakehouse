@@ -223,6 +223,54 @@ def test_a_service_of_another_aggregates_use_case_is_stray(tmp_path: Path):
     assert stray_service_files(root, package) == {"widget/make_gadget.py"}
 
 
+@pytest.mark.parametrize(
+    "alias",
+    [
+        "Outcome = MakeWidgetService\n",
+        "Outcome: type[MakeWidgetService] = MakeWidgetService\n",
+        "type Outcome = MakeWidgetService\n",
+        "Outcome, _Spare = MakeWidgetService, MakeWidgetService\n",
+    ],
+    ids=["assign", "annotated-assign", "type-alias", "unpacked-assign"],
+)
+def test_a_public_module_level_name_makes_a_use_case_file_stray(tmp_path: Path, alias: str):
+    """A public alias, annotated name or ``type`` alias beside the service is a second public definition."""
+    root, package = _widget_context(
+        tmp_path, {**_MAKE_PORT, f"{_SERVICE}/make_widget.py": _service("MakeWidget", extra=f"\n\n{alias}")}
+    )
+
+    assert stray_service_files(root, package) == {"widget/make_widget.py"}
+
+
+def test_a_logger_all_and_private_names_do_not_make_a_use_case_file_stray(tmp_path: Path):
+    """``logger``, ``__all__`` and names starting with ``_`` are allowed beside the service."""
+    extra = '\n\nlogger = logging.getLogger(__name__)\n_PRIVATE = 1\n__all__ = ["MakeWidgetService"]\n'
+    service = _service("MakeWidget", imports="import logging\n", extra=extra)
+    root, package = _widget_context(tmp_path, {**_MAKE_PORT, f"{_SERVICE}/make_widget.py": service})
+
+    assert stray_service_files(root, package) == set()
+
+
+@pytest.mark.parametrize(
+    ("imports", "base"),
+    [
+        ("from PKG.application.port.inbound.widget import MakeWidgetUseCase", "MakeWidgetUseCase[int]"),
+        ("from PKG.application.port.inbound import widget", "widget.MakeWidgetUseCase"),
+    ],
+    ids=["subscript", "attribute"],
+)
+def test_a_base_the_scan_cannot_resolve_is_reported(tmp_path: Path, imports: str, base: str):
+    """A service whose base is not a plain imported name is stray, and its use case counts no service."""
+    service = (
+        f'"""Define the MakeWidgetService."""\n\nfrom __future__ import annotations\n\n{imports}\n\n\n'
+        f"class MakeWidgetService({base}):\n    pass\n"
+    )
+    root, package = _widget_context(tmp_path, {**_MAKE_PORT, f"{_SERVICE}/make_widget.py": service})
+
+    assert stray_service_files(root, package) == {"widget/make_widget.py"}
+    assert implementation_mismatches(root, package) == ["widget/make_widget: MakeWidgetUseCase has 0 services"]
+
+
 def test_a_shared_module_is_never_stray(tmp_path: Path):
     """``service/shared/`` holds helpers by design, so its modules are not scanned as use cases."""
     loader = '"""Load."""\n\nfrom __future__ import annotations\n\n\ndef widget_loader() -> None:\n    pass\n'

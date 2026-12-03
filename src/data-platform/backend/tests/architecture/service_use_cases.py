@@ -18,6 +18,7 @@ SHARED = "shared"
 USE_CASE_SUFFIX = "UseCase"
 MIN_SHARED_USERS = 2
 USE_CASE_FILE_DEPTH = 3
+ALLOWED_MODULE_NAMES = frozenset({"logger", "__all__"})
 
 type _Definition = ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -55,6 +56,23 @@ def _public_definitions(tree: ast.Module) -> list[_Definition]:
     ]
 
 
+def _public_assigned_names(tree: ast.Module) -> list[str]:
+    """Return the public names bound at module level by assignment or ``type``, beyond the allowed ones."""
+    targets: list[ast.expr] = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets.extend(node.targets)
+        elif isinstance(node, ast.AnnAssign | ast.TypeAlias):
+            targets.append(node.target if isinstance(node, ast.AnnAssign) else node.name)
+    names = [
+        name.id
+        for target in targets
+        for name in ast.walk(target)
+        if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)
+    ]
+    return [name for name in names if not name.startswith("_") and name not in ALLOWED_MODULE_NAMES]
+
+
 def _imports_from(tree: ast.Module, package: str) -> dict[str, tuple[str, str]]:
     """Map each local name imported from ``package`` or a module under it to (module, imported name)."""
     found: dict[str, tuple[str, str]] = {}
@@ -84,7 +102,7 @@ def _use_case_bases(cls: ast.ClassDef, tree: ast.Module, package: str) -> list[t
 def _is_use_case_module(key: str, tree: ast.Module, package: str) -> bool:
     """Tell whether the module holds one public definition, a service of its own aggregate's use case."""
     definitions = _public_definitions(tree)
-    if len(definitions) != 1 or not isinstance(definitions[0], ast.ClassDef):
+    if len(definitions) != 1 or not isinstance(definitions[0], ast.ClassDef) or _public_assigned_names(tree):
         return False
     aggregate = key.partition("/")[0]
     return any(base_aggregate == aggregate for base_aggregate, _ in _use_case_bases(definitions[0], tree, package))
@@ -100,7 +118,8 @@ def stray_service_files(root: Path, package: str) -> set[str]:
 
     A use-case module has exactly one public top-level definition, a class whose base is a
     ``*UseCase`` ABC imported from ``<package>.application.port.inbound.<same aggregate>``.
-    Private (``_``) functions and classes are allowed beside it. ``shared/`` is not scanned.
+    A public name bound by assignment or ``type`` counts as a definition too. Private (``_``)
+    names, ``logger`` and ``__all__`` are allowed beside it. ``shared/`` is not scanned.
     """
     return set(_aggregate_modules(root)) - use_case_service_files(root, package)
 
