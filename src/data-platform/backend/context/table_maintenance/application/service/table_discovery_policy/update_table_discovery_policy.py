@@ -7,7 +7,10 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from context.table_maintenance.application.domain.model.shared import PolicyTarget, PolicyTargetType
-from context.table_maintenance.application.domain.model.table_discovery_policy import TableDiscoveryPolicyName
+from context.table_maintenance.application.domain.model.table_discovery_policy import (
+    DiscoveryRules,
+    TableDiscoveryPolicyName,
+)
 from context.table_maintenance.application.exceptions import NotFoundError
 from context.table_maintenance.application.port.inbound.table_discovery_policy import (
     UpdateTableDiscoveryPolicyUseCase,
@@ -15,14 +18,9 @@ from context.table_maintenance.application.port.inbound.table_discovery_policy i
     UpdateTableDiscoveryPolicyUseCaseOutput,
 )
 from context.table_maintenance.application.service.shared import (  # noqa: E501
+    request_discovery_scan,
     table_discovery_policy_output_fields,
     translate_domain_errors,
-)
-from context.table_maintenance.application.service.table_discovery_policy.discovery_rules_of import (
-    discovery_rules_of,
-)
-from context.table_maintenance.application.service.table_discovery_policy.request_discovery_scan import (
-    request_discovery_scan,
 )
 
 if TYPE_CHECKING:
@@ -65,7 +63,7 @@ class UpdateTableDiscoveryPolicyService(UpdateTableDiscoveryPolicyUseCase):
         """
         with translate_domain_errors():
             name = TableDiscoveryPolicyName(value=request.name)
-            rules = discovery_rules_of(request.rules)
+            rules = DiscoveryRules.from_fields(request.rules)
         policy = self._policies_repo.get_by_name(name)
         if policy is None:
             raise NotFoundError(f"discovery policy {request.name} not found")

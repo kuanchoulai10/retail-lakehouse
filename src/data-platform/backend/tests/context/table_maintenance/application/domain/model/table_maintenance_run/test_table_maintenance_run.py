@@ -34,6 +34,7 @@ from context.table_maintenance.application.domain.model.table_maintenance_run im
     RetryWaitingRunStatus,
     RewriteDataFilesJobContent,
     RunningRunStatus,
+    RunOperationMismatch,
     RunStatusName,
     SkippedRunStatus,
     SucceededRunStatus,
@@ -1238,3 +1239,14 @@ def test_a_waiting_run_has_no_finish_time_and_a_cancelled_one_has_one(status, fi
     """Waiting to retry has not ended, so it has no finish time; a cancelled run has ended and has one."""
     with pytest.raises(InvariantViolation, match="finish time"):
         _with(_run(), status=status, finished_at=finished_at, attempts=attempts)
+
+
+def test_require_operation_refuses_another_operation():
+    """A request naming an operation other than the run's own is refused, naming the run and the operation."""
+    with pytest.raises(RunOperationMismatch, match=f"^run {RUN_1} does not run expire_snapshots$"):
+        _run(COMPACTION).require_operation(Op.EXPIRE_SNAPSHOTS)
+
+
+def test_require_operation_accepts_its_own():
+    """A request naming the run's own operation passes."""
+    _run(COMPACTION).require_operation(COMPACTION)

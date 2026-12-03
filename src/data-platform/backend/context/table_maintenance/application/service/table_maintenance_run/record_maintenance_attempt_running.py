@@ -12,9 +12,6 @@ from context.table_maintenance.application.port.inbound.table_maintenance_run im
     RecordMaintenanceAttemptRunningUseCaseOutput,
 )
 from context.table_maintenance.application.service.shared import translate_domain_errors
-from context.table_maintenance.application.service.table_maintenance_run.require_run_operation import (
-    require_run_operation,
-)
 
 if TYPE_CHECKING:
     from context.table_maintenance.application.port.outbound.table_maintenance_run import TableMaintenanceRunsRepo
@@ -42,8 +39,8 @@ class RecordMaintenanceAttemptRunningService(RecordMaintenanceAttemptRunningUseC
         run = self._runs_repo.get(TableMaintenanceRunId(request.run_id))
         if run is None:
             raise NotFoundError(f"maintenance run {request.run_id} not found")
-        require_run_operation(run, operation)
         with translate_domain_errors():
+            run.require_operation(operation)
             run.record_attempt_running(request.attempt, request.started_running_at, request.now)
         self._runs_repo.update(run)
         record = run.attempt_record(request.attempt)

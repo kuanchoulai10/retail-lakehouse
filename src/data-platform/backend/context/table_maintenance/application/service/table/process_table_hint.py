@@ -30,9 +30,6 @@ from context.table_maintenance.application.service.table.last_commit_of import l
 from context.table_maintenance.application.service.table.register_discovered_table import (
     register_discovered_table,
 )
-from context.table_maintenance.application.service.table.table_hint_action import (
-    TableHintAction,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -98,25 +95,24 @@ class ProcessTableHintService(ProcessTableHintUseCase):
         if found is None:
             return self._handle_missing(request)
         with translate_domain_errors():
-            action = self._handle_found(found)
-        return ProcessTableHintUseCaseOutput(action=action.value)
+            return self._handle_found(found)
 
     def _request_discovery(self, request: ProcessTableHintUseCaseInput) -> ProcessTableHintUseCaseOutput:
         self._discovery_request_gateway.send(SendDiscoveryRequestGatewayInput(request.catalog, request.namespace))
-        return ProcessTableHintUseCaseOutput(action=TableHintAction.DISCOVERY_REQUESTED.value)
+        return ProcessTableHintUseCaseOutput(action="discovery_requested")
 
     def _handle_missing(self, request: ProcessTableHintUseCaseInput) -> ProcessTableHintUseCaseOutput:
         name = TableName(catalog=request.catalog, namespace=request.namespace, table=request.table or "")
         if self._tables_repo.find_by_name(name) is None:
-            return ProcessTableHintUseCaseOutput(action=TableHintAction.IGNORED.value)
+            return ProcessTableHintUseCaseOutput(action="ignored")
         self._discovery_request_gateway.send(SendDiscoveryRequestGatewayInput(request.catalog, None))
-        return ProcessTableHintUseCaseOutput(action=TableHintAction.DISCOVERY_REQUESTED.value)
+        return ProcessTableHintUseCaseOutput(action="discovery_requested")
 
-    def _handle_found(self, found: TableMetadata) -> TableHintAction:
+    def _handle_found(self, found: TableMetadata) -> ProcessTableHintUseCaseOutput:
         now = self._clock()
         table = self._tables_repo.get(TableId(found.table_uuid))
         if table is not None and table.status == TableStatus.DROPPED:
-            return TableHintAction.IGNORED
+            return ProcessTableHintUseCaseOutput(action="ignored")
         name = TableName(catalog=found.catalog, namespace=found.namespace, table=found.table)
         decision = DiscoveryDecider.for_table(
             name, self._catalogs_repo, self._namespaces_repo, self._discovery_policies_repo
@@ -134,18 +130,18 @@ class ProcessTableHintService(ProcessTableHintUseCase):
             last_committed_at=last_commit_of(found),
         )
         if outcome.change == TableManagementChange.MANAGED:
-            return TableHintAction.MANAGED
+            return ProcessTableHintUseCaseOutput(action="managed")
         if outcome.change == TableManagementChange.UNMANAGED:
-            return TableHintAction.UNMANAGED
+            return ProcessTableHintUseCaseOutput(action="unmanaged")
         if outcome.renamed:
-            return TableHintAction.RENAMED
-        return TableHintAction.NOTIFIED if outcome.notified else TableHintAction.IGNORED
+            return ProcessTableHintUseCaseOutput(action="renamed")
+        return ProcessTableHintUseCaseOutput(action="notified" if outcome.notified else "ignored")
 
     def _register(
         self, found: TableMetadata, name: TableName, decision: ManagementDecision, now: datetime
-    ) -> TableHintAction:
+    ) -> ProcessTableHintUseCaseOutput:
         stale = self._tables_repo.find_by_name(name)
         register_discovered_table(found, decision, self._tables_repo, self._table_change_gateway, now)
         if stale is not None:
             self._discovery_request_gateway.send(SendDiscoveryRequestGatewayInput(found.catalog, None))
-        return TableHintAction.REGISTERED
+        return ProcessTableHintUseCaseOutput(action="registered")

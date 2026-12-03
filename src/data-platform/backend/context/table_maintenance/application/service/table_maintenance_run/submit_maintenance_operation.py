@@ -25,9 +25,6 @@ from context.table_maintenance.application.port.outbound.table_maintenance_run i
 )
 from context.table_maintenance.application.service.shared import translate_domain_errors
 from context.table_maintenance.application.service.table_maintenance_run.gateway_job_of import gateway_job_of
-from context.table_maintenance.application.service.table_maintenance_run.require_run_operation import (
-    require_run_operation,
-)
 
 if TYPE_CHECKING:
     from context.table_maintenance.application.port.outbound.table import TablesRepo
@@ -76,7 +73,8 @@ class SubmitMaintenanceOperationService(SubmitMaintenanceOperationUseCase):
         run = self._runs_repo.get(TableMaintenanceRunId(request.run_id))
         if run is None:
             raise NotFoundError(f"maintenance run {request.run_id} not found")
-        require_run_operation(run, operation)
+        with translate_domain_errors():
+            run.require_operation(operation)
         table = self._tables_repo.get(run.table_uuid)
         if table is None:
             raise NotFoundError(f"table {run.table_uuid.value} not found")

@@ -20,9 +20,7 @@ from context.table_maintenance.application.port.outbound.table_maintenance_run i
     ReadMaintenanceJobGatewayInput,
     ReadMaintenanceJobProcessesGatewayInput,
 )
-from context.table_maintenance.application.service.table_maintenance_run.require_run_operation import (
-    require_run_operation,
-)
+from context.table_maintenance.application.service.shared import translate_domain_errors
 
 if TYPE_CHECKING:
     from context.table_maintenance.application.port.outbound.table_maintenance_run import (
@@ -67,7 +65,8 @@ class GetMaintenanceJobStatusService(GetMaintenanceJobStatusUseCase):
         run = self._runs_repo.get(TableMaintenanceRunId(request.run_id))
         if run is None:
             raise NotFoundError(f"maintenance run {request.run_id} not found")
-        require_run_operation(run, operation)
+        with translate_domain_errors():
+            run.require_operation(operation)
         result = self._read_gateway.read(
             ReadMaintenanceJobGatewayInput(
                 run_id=request.run_id,

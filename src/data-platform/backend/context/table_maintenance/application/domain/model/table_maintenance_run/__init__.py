@@ -62,6 +62,9 @@ from context.table_maintenance.application.domain.model.table_maintenance_run.st
 from context.table_maintenance.application.domain.model.table_maintenance_run.status.retry_waiting_run_status import (
     RetryWaitingRunStatus,
 )
+from context.table_maintenance.application.domain.model.table_maintenance_run.status.run_operation_mismatch import (
+    RunOperationMismatch,
+)
 from context.table_maintenance.application.domain.model.table_maintenance_run.status.run_status import (
     RunStatus,
 )
@@ -110,6 +113,7 @@ __all__ = [
     "RetryWaitingRunStatus",
     "RewriteDataFilesJobContent",
     "RewriteManifestsJobContent",
+    "RunOperationMismatch",
     "RunStatus",
     "RunStatusFactory",
     "RunStatusField",

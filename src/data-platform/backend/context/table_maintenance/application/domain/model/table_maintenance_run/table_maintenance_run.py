@@ -36,6 +36,9 @@ from context.table_maintenance.application.domain.model.table_maintenance_run.st
 from context.table_maintenance.application.domain.model.table_maintenance_run.status.pending_run_status import (
     PendingRunStatus,
 )
+from context.table_maintenance.application.domain.model.table_maintenance_run.status.run_operation_mismatch import (
+    RunOperationMismatch,
+)
 from context.table_maintenance.application.domain.model.table_maintenance_run.status.run_status_field import (
     RunStatusField,
 )
@@ -242,6 +245,15 @@ class TableMaintenanceRun(AggregateRoot[TableMaintenanceRunId]):
                 ),
             ),
         )
+
+    def require_operation(self, operation: MaintenanceOperation) -> None:
+        """Refuse a request about this run that names an operation other than the run's own.
+
+        A run does one operation; its jobs and their processes are named by ``(run_id, operation, attempt)``, so a
+        request naming another operation would reach jobs the run never had. Raises ``RunOperationMismatch``.
+        """
+        if operation is not self.operation:
+            raise RunOperationMismatch(f"run {self.id.value} does not run {operation.value}")
 
     def raise_priority(self, priority: TablePriority) -> bool:
         """Raise the run to ``priority`` and tell whether it was raised.

@@ -44,9 +44,6 @@ from context.table_maintenance.application.service.table_maintenance_run.record_
 from context.table_maintenance.application.service.table_maintenance_run.record_table_maintenance_operation_result import (  # noqa: E501
     RecordTableMaintenanceOperationResultService,
 )
-from context.table_maintenance.application.service.table_maintenance_run.require_run_operation import (
-    require_run_operation,
-)
 from context.table_maintenance.application.service.table_maintenance_run.skip_table_maintenance_run import (
     SkipTableMaintenanceRunService,
 )
@@ -71,5 +68,4 @@ __all__ = [
     "SkipTableMaintenanceRunService",
     "SubmitMaintenanceOperationService",
     "gateway_job_of",
-    "require_run_operation",
 ]

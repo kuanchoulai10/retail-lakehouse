@@ -11,6 +11,7 @@ from context.table_maintenance.application.domain.model.table_discovery_policy i
 from context.table_maintenance.application.domain.model.table_maintenance_policy import (
     RemoveOrphanFilesTarget,
 )
+from context.table_maintenance.application.domain.model.table_maintenance_run import RunOperationMismatch
 from context.table_maintenance.application.exceptions import (
     ConflictError,
     NotFoundError,
@@ -45,6 +46,12 @@ def test_a_stale_discovery_policy_version_becomes_a_conflict_error() -> None:
     """A stale discovery policy version is a conflict."""
     with pytest.raises(ConflictError, match="^refused$"), translate_domain_errors():
         raise StaleDiscoveryPolicyVersion("refused")
+
+
+def test_a_run_operation_mismatch_becomes_a_conflict_error() -> None:
+    """A request naming another operation than the run's own is a conflict, with the same text."""
+    with pytest.raises(ConflictError, match="^run mr-1 does not run expire_snapshots$"), translate_domain_errors():
+        raise RunOperationMismatch("run mr-1 does not run expire_snapshots")
 
 
 def test_a_lookup_error_becomes_not_found() -> None:

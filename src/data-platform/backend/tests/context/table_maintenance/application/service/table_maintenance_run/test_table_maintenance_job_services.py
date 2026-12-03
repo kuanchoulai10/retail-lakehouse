@@ -521,6 +521,15 @@ def test_delete_job_refuses_another_operation(runs_repo, run, delete_job):
     assert delete_job.calls == []
 
 
+def test_another_operation_is_exactly_a_conflict_error_with_the_run_and_operation(runs_repo, run, delete_job):
+    """The refusal is a ConflictError itself (the web answers 409, Temporal names its type) with the exact text."""
+    with pytest.raises(ConflictError, match=f"^run {RUN_1} does not run expire_snapshots$") as refused:
+        DeleteMaintenanceJobService(runs_repo, delete_job).execute(
+            DeleteMaintenanceJobUseCaseInput(run_id=RUN_1, operation="expire_snapshots", attempt=1)
+        )
+    assert refused.type is ConflictError
+
+
 def test_delete_job_of_an_unknown_run_is_not_found(runs_repo, delete_job):
     """A delete for a run that does not exist raises NotFoundError and deletes nothing."""
     with pytest.raises(NotFoundError):

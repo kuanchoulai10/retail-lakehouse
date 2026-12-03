@@ -54,9 +54,6 @@ from context.table_maintenance.application.service.table.summary_int import summ
 from context.table_maintenance.application.service.table.sync_discovered_tables import (
     SyncDiscoveredTablesService,
 )
-from context.table_maintenance.application.service.table.table_hint_action import (
-    TableHintAction,
-)
 from context.table_maintenance.application.service.table.table_observation_from_gateway import (
     table_observation_from_gateway,
 )
@@ -83,7 +80,6 @@ __all__ = [
     "RegistrationOutcome",
     "SetTablePriorityService",
     "SyncDiscoveredTablesService",
-    "TableHintAction",
     "TriggerTableMaintenanceService",
     "TriggerTableReconciliationService",
     "last_commit_of",

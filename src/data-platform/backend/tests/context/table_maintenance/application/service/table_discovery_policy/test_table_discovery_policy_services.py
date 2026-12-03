@@ -214,6 +214,19 @@ def test_create_refuses_bad_rules(world: ServiceWorld, rules: tuple[dict[str, st
     assert world.list().items == ()
 
 
+def test_create_and_update_name_a_rule_missing_its_action(world: ServiceWorld) -> None:
+    """A rule missing ``action`` is a ValidationError naming its position and the field, and nothing is saved."""
+    with pytest.raises(ValidationError, match="^rule 1: missing field action$") as created:
+        world.create("mine", ({"table_name_pattern": "*"},))
+    assert created.type is ValidationError
+    assert world.list().items == ()
+    world.create("mine")
+    with pytest.raises(ValidationError, match="^rule 2: missing field action$") as updated:
+        world.update("mine", version=1, rules=(_rule("include", "*"), {"table_name_pattern": "*_tmp"}))
+    assert updated.type is ValidationError
+    assert world.get("mine").version == 1
+
+
 def test_create_refuses_a_bad_name(world: ServiceWorld) -> None:
     """A name shaped like an id is a validation error."""
     with pytest.raises(ValidationError):

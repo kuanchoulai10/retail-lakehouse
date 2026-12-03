@@ -37,6 +37,17 @@ class PolicyTarget(ValueObject):
             raise ValueError("path elements must be non-empty")
         return self
 
+    def discovery_scope(self) -> tuple[str, str | None]:
+        """Return the catalog and the dot-joined namespace of the smallest scan that covers this place.
+
+        A catalog scans whole (no namespace), a namespace scans its own path, and a table scans its namespace.
+        """
+        if self.type == PolicyTargetType.CATALOG:
+            return self.path[0], None
+        if self.type == PolicyTargetType.NAMESPACE:
+            return self.path[0], ".".join(self.path[1:])
+        return self.path[0], ".".join(self.path[1:-1])
+
     def key(self) -> str:
         """Return the key that names this target: one place, whatever path it is read under.
 

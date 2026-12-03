@@ -23,6 +23,9 @@ from context.table_maintenance.application.service.shared.policy_target_from_req
 from context.table_maintenance.application.service.shared.policy_target_of import (
     policy_target_of,
 )
+from context.table_maintenance.application.service.shared.request_discovery_scan import (
+    request_discovery_scan,
+)
 from context.table_maintenance.application.service.shared.table_discovery_policy_output_fields import (  # noqa: E501
     table_discovery_policy_output_fields,
 )
@@ -58,6 +61,7 @@ __all__ = [
     "policy_target_fields",
     "policy_target_from_request",
     "policy_target_of",
+    "request_discovery_scan",
     "target_in_catalog",
     "translate_domain_errors",
 ]

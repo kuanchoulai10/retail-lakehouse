@@ -75,3 +75,42 @@ def test_no_rules_is_refused() -> None:
 def test_has_include_tells_whether_any_rule_includes(specs: list[tuple[RuleAction, str]], expected: bool) -> None:
     """Rules with an include somewhere can include a table; exclude-only rules never can."""
     assert _rules(*specs).has_include() is expected
+
+
+def test_from_fields_builds_rules_in_order() -> None:
+    """Rules given as fields become the domain rules, in the order sent."""
+    rules = DiscoveryRules.from_fields(
+        ({"action": "include", "table_name_pattern": "*"}, {"action": "exclude", "table_name_pattern": "*_tmp"})
+    )
+    assert rules == _rules((INCLUDE, "*"), (EXCLUDE, "*_tmp"))
+
+
+def test_from_fields_names_the_missing_field() -> None:
+    """A rule missing a field is a ValueError naming the rule's position and the field, never a KeyError."""
+    with pytest.raises(ValueError, match="^rule 2: missing field table_name_pattern$"):
+        DiscoveryRules.from_fields(({"action": "include", "table_name_pattern": "*"}, {"action": "include"}))
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"action": "include", "table_name_pattern": "*", "outcome": "manage"}, "rule 1: unknown field outcome"),
+        ({"action": "include", "pattern": "*"}, "rule 1: missing field table_name_pattern, unknown field pattern"),
+        (
+            {"table_name_pattern": "*", "b": "x", "a": "y"},
+            "rule 1: missing field action, unknown field a, unknown field b",
+        ),
+    ],
+)
+def test_from_fields_refuses_an_unknown_field(fields: dict[str, str], message: str) -> None:
+    """An unknown field is a ValueError naming it after any missing one, unknown fields sorted by name."""
+    with pytest.raises(ValueError, match=f"^{message}$"):
+        DiscoveryRules.from_fields((fields,))
+
+
+def test_from_fields_refuses_no_rule_and_a_bad_action() -> None:
+    """No rule at all is the domain's InvariantViolation; an unknown action is a ValueError."""
+    with pytest.raises(InvariantViolation, match="at least one rule"):
+        DiscoveryRules.from_fields(())
+    with pytest.raises(ValueError, match="manage"):
+        DiscoveryRules.from_fields(({"action": "manage", "table_name_pattern": "*"},))

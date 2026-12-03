@@ -56,12 +56,8 @@ PENDING_STRAY: dict[str, frozenset[str]] = {
             "table/register_discovered_table.py",
             "table/registration_outcome.py",
             "table/summary_int.py",
-            "table/table_hint_action.py",
             "table/table_observation_from_gateway.py",
-            "table_discovery_policy/discovery_rules_of.py",
-            "table_discovery_policy/request_discovery_scan.py",
             "table_maintenance_run/gateway_job_of.py",
-            "table_maintenance_run/require_run_operation.py",
         }
     ),
 }

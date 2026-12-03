@@ -16,6 +16,7 @@ from context.table_maintenance.application.domain.model.table_maintenance_policy
 )
 from context.table_maintenance.application.domain.model.table_maintenance_run import (
     InvalidRunTransition,
+    RunOperationMismatch,
 )
 from context.table_maintenance.application.exceptions import (
     ConflictError,
@@ -31,8 +32,8 @@ if TYPE_CHECKING:
 def translate_domain_errors() -> Iterator[None]:
     """Translate domain and repo errors into application exceptions.
 
-    InvalidTableTransition, InvalidRunTransition, StalePolicyVersion,
-    and StaleDiscoveryPolicyVersion become ConflictError, any other ValueError (which
+    InvalidTableTransition, InvalidRunTransition, RunOperationMismatch,
+    StalePolicyVersion and StaleDiscoveryPolicyVersion become ConflictError, any other ValueError (which
     covers a broken invariant, an InvariantViolation whose text is one line)
     becomes ValidationError with its message, and a repo LookupError becomes
     NotFoundError. Application exceptions pass through.
@@ -42,6 +43,7 @@ def translate_domain_errors() -> Iterator[None]:
     except (
         InvalidTableTransition,
         InvalidRunTransition,
+        RunOperationMismatch,
         StalePolicyVersion,
         StaleDiscoveryPolicyVersion,
     ) as exc:

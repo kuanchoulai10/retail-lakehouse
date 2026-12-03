@@ -45,3 +45,13 @@ def test_key_of_namespace_joins_the_path():
     """A namespace target is keyed by type and unit-separated path."""
     target = PolicyTarget(type=PolicyTargetType.NAMESPACE, path=("c", "a", "b"))
     assert target.key() == "namespace:c\x1fa\x1fb"
+
+
+def test_discovery_scope_of_catalog_namespace_and_table():
+    """A catalog scans whole, a namespace scans its dotted path, a table scans its namespace."""
+    catalog = PolicyTarget(type=PolicyTargetType.CATALOG, path=("lakehouse",))
+    namespace = PolicyTarget(type=PolicyTargetType.NAMESPACE, path=("lakehouse", "sales", "eu"))
+    table = PolicyTarget(type=PolicyTargetType.TABLE, path=("lakehouse", "sales", "eu", "orders"), table_uuid="u-1")
+    assert catalog.discovery_scope() == ("lakehouse", None)
+    assert namespace.discovery_scope() == ("lakehouse", "sales.eu")
+    assert table.discovery_scope() == ("lakehouse", "sales.eu")

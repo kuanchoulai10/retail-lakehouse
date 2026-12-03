@@ -97,6 +97,13 @@ def test_post_refuses_an_unknown_field_or_action(world: DiscoveryPolicyWebWorld)
     assert world.client.get("/v1/discovery-policies/x").status_code == 404
 
 
+def test_post_of_a_rule_missing_its_action_is_422(world: DiscoveryPolicyWebWorld) -> None:
+    """A rule without ``action`` is refused, and nothing is stored."""
+    response = world.client.post("/v1/discovery-policies", json={"name": "x", "rules": [{"table_name_pattern": "*"}]})
+    assert response.status_code == 422
+    assert world.client.get("/v1/discovery-policies/x").status_code == 404
+
+
 def test_post_with_an_empty_pattern_is_422(world: DiscoveryPolicyWebWorld) -> None:
     """A table name pattern must not be empty."""
     response = world.client.post("/v1/discovery-policies", json={"name": "x", "rules": [discovery_rule("")]})

@@ -44,12 +44,12 @@ class RecordingUseCase(ProcessTableHintUseCase):
         self._outcomes = list(outcomes or [])
 
     def execute(self, request: ProcessTableHintUseCaseInput) -> ProcessTableHintUseCaseOutput:
-        """Record the call and raise the next scripted error, or return a no-op output."""
+        """Record the call and raise the next scripted error, or return an ignored output."""
         self.calls.append(request)
         outcome = self._outcomes.pop(0) if self._outcomes else None
         if outcome is not None:
             raise outcome
-        return ProcessTableHintUseCaseOutput(action="noop")
+        return ProcessTableHintUseCaseOutput(action="ignored")
 
 
 def _record(offset: int, **fields: object) -> EventRecord:
