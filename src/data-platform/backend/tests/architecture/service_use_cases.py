@@ -19,6 +19,8 @@ USE_CASE_SUFFIX = "UseCase"
 MIN_SHARED_USERS = 2
 USE_CASE_FILE_DEPTH = 3
 ALLOWED_MODULE_NAMES = frozenset({"logger", "__all__"})
+ALLOWED_INIT_NAMES = frozenset({"__all__"})
+INIT = "__init__.py"
 
 type _Definition = ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -34,7 +36,7 @@ def _modules_below(directory: Path) -> dict[str, Path]:
     return {
         path.relative_to(directory).as_posix(): path
         for path in sorted(directory.rglob("*.py"))
-        if path.name != "__init__.py" and "__pycache__" not in path.parts
+        if path.name != INIT and "__pycache__" not in path.parts
     }
 
 
@@ -48,6 +50,15 @@ def _aggregate_modules(root: Path) -> dict[str, Path]:
     return {key: path for key, path in _service_modules(root).items() if key.partition("/")[0] != SHARED}
 
 
+def _aggregate_inits(root: Path) -> dict[str, Path]:
+    """Return every ``__init__.py`` under ``service/<aggregate>/``, keyed ``"<aggregate>/__init__.py"``."""
+    service_root = root.joinpath(*SERVICE_ROOTS)
+    if not service_root.is_dir():
+        return {}
+    inits = {path.relative_to(service_root).as_posix(): path for path in sorted(service_root.rglob(INIT))}
+    return {key: path for key, path in inits.items() if "/" in key and key.partition("/")[0] != SHARED}
+
+
 def _public_definitions(tree: ast.Module) -> list[_Definition]:
     return [
         node
@@ -56,7 +67,7 @@ def _public_definitions(tree: ast.Module) -> list[_Definition]:
     ]
 
 
-def _public_assigned_names(tree: ast.Module) -> list[str]:
+def _public_assigned_names(tree: ast.Module, allowed: frozenset[str] = ALLOWED_MODULE_NAMES) -> list[str]:
     """Return the public names bound at module level by assignment or ``type``, beyond the allowed ones."""
     targets: list[ast.expr] = []
     for node in tree.body:
@@ -70,7 +81,7 @@ def _public_assigned_names(tree: ast.Module) -> list[str]:
         for name in ast.walk(target)
         if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)
     ]
-    return [name for name in names if not name.startswith("_") and name not in ALLOWED_MODULE_NAMES]
+    return [name for name in names if not name.startswith("_") and name not in allowed]
 
 
 def _imports_from(tree: ast.Module, package: str) -> dict[str, tuple[str, str]]:
@@ -113,6 +124,11 @@ def use_case_service_files(root: Path, package: str) -> set[str]:
     return {key for key, path in _aggregate_modules(root).items() if _is_use_case_module(key, _parse(path), package)}
 
 
+def _defines_something(tree: ast.Module) -> bool:
+    """Tell whether a package ``__init__`` defines a public name, beyond imports and ``__all__``."""
+    return bool(_public_definitions(tree) or _public_assigned_names(tree, ALLOWED_INIT_NAMES))
+
+
 def stray_service_files(root: Path, package: str) -> set[str]:
     """Return ``"<aggregate>/<file>.py"`` for each module under ``service/<aggregate>/`` that is not a use case.
 
@@ -120,8 +136,11 @@ def stray_service_files(root: Path, package: str) -> set[str]:
     ``*UseCase`` ABC imported from ``<package>.application.port.inbound.<same aggregate>``.
     A public name bound by assignment or ``type`` counts as a definition too. Private (``_``)
     names, ``logger`` and ``__all__`` are allowed beside it. ``shared/`` is not scanned.
+    An aggregate's ``__init__.py`` is stray when it defines a public ``def``, ``class`` or
+    name other than ``__all__``; imports and re-exports are allowed.
     """
-    return set(_aggregate_modules(root)) - use_case_service_files(root, package)
+    stray_inits = {key for key, path in _aggregate_inits(root).items() if _defines_something(_parse(path))}
+    return set(_aggregate_modules(root)) - use_case_service_files(root, package) | stray_inits
 
 
 def _use_case_abcs(root: Path) -> dict[tuple[str, str], str]:
@@ -209,3 +228,19 @@ def lonely_shared_modules(root: Path, package: str) -> dict[str, int]:
         for stem in used & stems:
             users[stem] += 1
     return {stem: count for stem, count in sorted(users.items()) if count < MIN_SHARED_USERS}
+
+
+def shared_subfolders(root: Path) -> set[str]:
+    """Return the path, relative to ``service/shared/``, of each subfolder of it that holds a module.
+
+    ``service/shared/`` is flat: the shared rule counts users of its top-level modules only,
+    so a module in a subfolder would escape it. An ``__init__.py`` counts as a module here.
+    """
+    shared_root = root.joinpath(*SERVICE_ROOTS, SHARED)
+    if not shared_root.is_dir():
+        return set()
+    return {
+        path.parent.relative_to(shared_root).as_posix()
+        for path in shared_root.rglob("*.py")
+        if path.parent != shared_root and "__pycache__" not in path.parts
+    }

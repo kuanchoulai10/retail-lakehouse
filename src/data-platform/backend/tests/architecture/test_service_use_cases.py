@@ -2,10 +2,12 @@
 
 Three rules, each checked by reading source with ``ast``:
   1. A service module holds one public definition, a class whose base is a
-     ``*UseCase`` ABC of the inbound port of the same aggregate.
+     ``*UseCase`` ABC of the inbound port of the same aggregate. An aggregate's
+     ``__init__.py`` only imports and re-exports.
   2. Use-case ABCs and service classes pair one to one.
   3. Each ``service/shared/`` module is used by at least two use-case modules,
-     directly or through another ``shared/`` module.
+     directly or through another ``shared/`` module. ``service/shared/`` is flat,
+     so no module escapes the count in a subfolder.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from tests.architecture.fixture_context import build_fixture_context
 from tests.architecture.service_use_cases import (
     implementation_mismatches,
     lonely_shared_modules,
+    shared_subfolders,
     stray_service_files,
     use_case_service_files,
 )
@@ -225,6 +228,45 @@ def test_a_shared_module_is_never_stray(tmp_path: Path):
     assert stray_service_files(root, package) == set()
 
 
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "def stray_helper(x: int) -> int:\n    return x\n",
+        "async def stray_helper() -> None:\n    pass\n",
+        "class StrayHelper:\n    pass\n",
+        "STRAY = 1\n",
+        "stray: int = 1\n",
+        "type Stray = int\n",
+        "logger = None\n",
+    ],
+    ids=["def", "async-def", "class", "assign", "annotated-assign", "type-alias", "logger"],
+)
+def test_a_public_definition_in_an_aggregate_init_is_stray(tmp_path: Path, definition: str):
+    """A public ``def``, ``class`` or name bound in ``service/<aggregate>/__init__.py`` is reported."""
+    init = f'"""Widget use cases."""\n\nfrom __future__ import annotations\n\n\n{definition}'
+    root, package = _widget_context(
+        tmp_path,
+        {**_MAKE_PORT, f"{_SERVICE}/make_widget.py": _service("MakeWidget"), f"{_SERVICE}/__init__.py": init},
+    )
+
+    assert stray_service_files(root, package) == {"widget/__init__.py"}
+
+
+def test_re_exports_and_private_names_in_an_aggregate_init_are_not_stray(tmp_path: Path):
+    """Imports, ``__all__`` and private names in ``service/<aggregate>/__init__.py`` are allowed."""
+    init = (
+        '"""Widget use cases."""\n\nfrom __future__ import annotations\n\n'
+        "from PKG.application.service.widget.make_widget import MakeWidgetService\n\n"
+        '_PRIVATE = 1\n\n__all__ = ["MakeWidgetService"]\n'
+    )
+    root, package = _widget_context(
+        tmp_path,
+        {**_MAKE_PORT, f"{_SERVICE}/make_widget.py": _service("MakeWidget"), f"{_SERVICE}/__init__.py": init},
+    )
+
+    assert stray_service_files(root, package) == set()
+
+
 # --- Self-tests: use cases and services pair one to one ---
 
 
@@ -364,6 +406,28 @@ def test_an_unused_shared_module_is_lonely_with_zero(tmp_path: Path):
     assert lonely_shared_modules(root, package) == {"widget_loader": 0}
 
 
+def test_a_shared_subfolder_holding_a_module_is_reported(tmp_path: Path):
+    """``service/shared/`` is flat: a subfolder holding a module is reported, even when the module is re-exported."""
+    root, package = _widget_context(
+        tmp_path,
+        {
+            **_MAKE_PORT,
+            f"{_SHARED}/sub/dead_helper.py": _LOADER,
+            f"{_SHARED}/__init__.py": "from PKG.application.service.shared.sub.dead_helper import widget_loader\n",
+            f"{_SERVICE}/make_widget.py": _service("MakeWidget"),
+        },
+    )
+
+    assert shared_subfolders(root) == {"sub"}
+
+
+def test_a_flat_shared_folder_has_no_subfolders(tmp_path: Path):
+    """Modules directly in ``service/shared/`` report no subfolder."""
+    root, package = _widget_context(tmp_path, {**_MAKE_PORT, f"{_SHARED}/widget_loader.py": _LOADER})
+
+    assert shared_subfolders(root) == set()
+
+
 # --- The real contexts ---
 
 
@@ -392,3 +456,10 @@ def test_shared_modules_are_shared(context: str):
     """Every ``service/shared/`` module is used by two or more use cases."""
     lonely = lonely_shared_modules(context_dir(context), context_module(context))
     assert lonely == {}, f"{context}: lonely shared modules {lonely}"
+
+
+@pytest.mark.parametrize("context", context_names())
+def test_shared_has_no_subfolders(context: str):
+    """``service/shared/`` holds no subfolder with modules, which the shared rule would not scan."""
+    nested = shared_subfolders(context_dir(context))
+    assert nested == set(), f"{context}: shared subfolders {sorted(nested)}"
