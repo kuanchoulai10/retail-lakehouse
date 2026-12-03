@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from context.table_maintenance.application.service.shared.apply_discovery_to_known_table import (  # noqa: E501
+    apply_discovery_to_known_table,
+)
 from context.table_maintenance.application.service.shared.attention_policy_names import (  # noqa: E501
     attention_policy_names,
 )
+from context.table_maintenance.application.service.shared.discovery_policy_lookup import (  # noqa: E501
+    DiscoveryPolicyLookup,
+)
 from context.table_maintenance.application.service.shared.discovery_rule_fields import (  # noqa: E501
     discovery_rule_fields,
+)
+from context.table_maintenance.application.service.shared.known_table_outcome import (
+    KnownTableOutcome,
 )
 from context.table_maintenance.application.service.shared.notify_policy_change import (  # noqa: E501
     notify_policy_change,
@@ -22,6 +31,12 @@ from context.table_maintenance.application.service.shared.policy_target_from_req
 )
 from context.table_maintenance.application.service.shared.policy_target_of import (
     policy_target_of,
+)
+from context.table_maintenance.application.service.shared.register_discovered_table import (  # noqa: E501
+    register_discovered_table,
+)
+from context.table_maintenance.application.service.shared.registration_outcome import (  # noqa: E501
+    RegistrationOutcome,
 )
 from context.table_maintenance.application.service.shared.request_discovery_scan import (
     request_discovery_scan,
@@ -49,7 +64,12 @@ from context.table_maintenance.application.service.shared.translate_domain_error
 )
 
 __all__ = [
+    "DiscoveryPolicyLookup",
+    "KnownTableOutcome",
     "PolicyHolders",
+    "RegistrationOutcome",
+    "apply_discovery_to_known_table",
+    "register_discovered_table",
     "discovery_rule_fields",
     "table_discovery_policy_output_fields",
     "table_maintenance_policy_output_fields",

@@ -35,16 +35,12 @@ from context.table_maintenance.application.port.outbound.table import (
     ReadTableMetadataGatewayListInput,
     SendTableChangeGatewayInput,
 )
-from context.table_maintenance.application.service.shared import translate_domain_errors
-from context.table_maintenance.application.service.table.apply_discovery_to_known_table import (
-    apply_discovery_to_known_table,
-)
-from context.table_maintenance.application.service.table.discovery_decider import DiscoveryDecider
-from context.table_maintenance.application.service.table.register_discovered_table import (
-    register_discovered_table,
-)
-from context.table_maintenance.application.service.table.registration_outcome import (
+from context.table_maintenance.application.service.shared import (
+    DiscoveryPolicyLookup,
     RegistrationOutcome,
+    apply_discovery_to_known_table,
+    register_discovered_table,
+    translate_domain_errors,
 )
 
 if TYPE_CHECKING:
@@ -66,9 +62,7 @@ if TYPE_CHECKING:
     from context.table_maintenance.application.port.outbound.table_discovery_policy import (
         TableDiscoveryPoliciesRepo,
     )
-    from context.table_maintenance.application.service.table.known_table_outcome import (
-        KnownTableOutcome,
-    )
+    from context.table_maintenance.application.service.shared import KnownTableOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +146,7 @@ class SyncDiscoveredTablesService(SyncDiscoveredTablesUseCase):
         policy that could include it.
         """
         now = self._clock()
-        decider = DiscoveryDecider.for_catalog(
+        decider = DiscoveryPolicyLookup.for_catalog(
             request.catalog,
             self._catalogs_repo,
             self._namespaces_repo,
@@ -161,7 +155,7 @@ class SyncDiscoveredTablesService(SyncDiscoveredTablesUseCase):
             self._tables_repo,
         )
         seen_change = TableChange.SEEN if request.namespace is None else None
-        retires = request.namespace is None and not decider.can_include_any()
+        retires = request.namespace is None and not decider.could_manage_any()
         try:
             refs = self._catalog_gateway.list_tables(
                 ReadTableMetadataGatewayListInput(request.catalog, request.namespace)
@@ -230,7 +224,7 @@ class SyncDiscoveredTablesService(SyncDiscoveredTablesUseCase):
     def _sync_table(
         self,
         found: TableMetadata,
-        decider: DiscoveryDecider,
+        decider: DiscoveryPolicyLookup,
         seen_change: TableChange | None,
         now: datetime,
     ) -> RegistrationOutcome | KnownTableOutcome | None:
@@ -254,7 +248,7 @@ class SyncDiscoveredTablesService(SyncDiscoveredTablesUseCase):
         )
 
     def _unmanage_stored(
-        self, catalog: str, decider: DiscoveryDecider, now: datetime, *, seen: set[str]
+        self, catalog: str, decider: DiscoveryPolicyLookup, now: datetime, *, seen: set[str]
     ) -> tuple[int, int]:
         """Decide the catalog's stored managed and undecided tables not in ``seen``; return (unmanaged, skipped).
 

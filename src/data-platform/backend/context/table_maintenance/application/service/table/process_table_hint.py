@@ -21,13 +21,11 @@ from context.table_maintenance.application.port.outbound.table import (
     SendDiscoveryRequestGatewayInput,
     TableMetadataRef,
 )
-from context.table_maintenance.application.service.shared import translate_domain_errors
-from context.table_maintenance.application.service.table.apply_discovery_to_known_table import (
+from context.table_maintenance.application.service.shared import (
+    DiscoveryPolicyLookup,
     apply_discovery_to_known_table,
-)
-from context.table_maintenance.application.service.table.discovery_decider import DiscoveryDecider
-from context.table_maintenance.application.service.table.register_discovered_table import (
     register_discovered_table,
+    translate_domain_errors,
 )
 
 if TYPE_CHECKING:
@@ -113,7 +111,7 @@ class ProcessTableHintService(ProcessTableHintUseCase):
         if table is not None and table.status == TableStatus.DROPPED:
             return ProcessTableHintUseCaseOutput(action="ignored")
         name = TableName(catalog=found.catalog, namespace=found.namespace, table=found.table)
-        decision = DiscoveryDecider.for_table(
+        decision = DiscoveryPolicyLookup.for_table(
             name, self._catalogs_repo, self._namespaces_repo, self._discovery_policies_repo
         ).decide(name, table)
         if table is None:

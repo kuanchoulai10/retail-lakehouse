@@ -47,15 +47,7 @@ PENDING_STRAY: dict[str, frozenset[str]] = {
             "view/view_output_fields.py",
         }
     ),
-    "table_maintenance": frozenset(
-        {
-            "table/apply_discovery_to_known_table.py",
-            "table/discovery_decider.py",
-            "table/known_table_outcome.py",
-            "table/register_discovered_table.py",
-            "table/registration_outcome.py",
-        }
-    ),
+    "table_maintenance": frozenset(),
 }
 PENDING_LONELY_SHARED: dict[str, set[str]] = {
     "table_maintenance": set(),

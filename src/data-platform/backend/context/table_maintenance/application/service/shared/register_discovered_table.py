@@ -5,11 +5,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from context.table_maintenance.application.domain.model.shared import TableId
-from context.table_maintenance.application.domain.model.table import Table, TableChange, TableName
+from context.table_maintenance.application.domain.model.table import Table, TableManagementChange, TableName
 from context.table_maintenance.application.port.outbound.table import (
     SendTableChangeGatewayInput,
 )
-from context.table_maintenance.application.service.table.registration_outcome import (
+from context.table_maintenance.application.service.shared.registration_outcome import (
     RegistrationOutcome,
 )
 
@@ -35,8 +35,8 @@ def register_discovered_table(
 ) -> RegistrationOutcome:
     """Register an unknown table as its discovery decision says, recording what decided it.
 
-    A managing decision registers the table as managed and sends ``managed`` for it,
-    which starts its reconciliation workflow and checks the table at once. An
+    A managing decision registers the table as managed and sends what a table becoming managed
+    sends (``managed``), which starts its reconciliation workflow and checks the table at once. An
     unmanaging one registers it as unmanaged and sends nothing, so the registry lists
     every table discovery has seen. Either way the table starts with its newest commit.
     """
@@ -46,12 +46,14 @@ def register_discovered_table(
     tables_repo.create(table)
     if not table.is_managed:
         return RegistrationOutcome.UNMANAGED
-    table_change_gateway.send(
-        SendTableChangeGatewayInput(
-            table_uuid=table.id.value,
-            table_name=name.fully_qualified(),
-            change=TableChange.MANAGED.value,
-            is_managed=table.is_managed,
+    notification = TableManagementChange.MANAGED.notification()
+    if notification is not None:
+        table_change_gateway.send(
+            SendTableChangeGatewayInput(
+                table_uuid=table.id.value,
+                table_name=name.fully_qualified(),
+                change=notification.value,
+                is_managed=table.is_managed,
+            )
         )
-    )
     return RegistrationOutcome.MANAGED

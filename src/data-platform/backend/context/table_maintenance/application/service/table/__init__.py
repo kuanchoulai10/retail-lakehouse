@@ -2,12 +2,6 @@
 
 from __future__ import annotations
 
-from context.table_maintenance.application.service.table.apply_discovery_to_known_table import (
-    apply_discovery_to_known_table,
-)
-from context.table_maintenance.application.service.table.discovery_decider import (
-    DiscoveryDecider,
-)
 from context.table_maintenance.application.service.table.get_effective_policies import (
     GetEffectivePoliciesService,
 )
@@ -19,9 +13,6 @@ from context.table_maintenance.application.service.table.get_table_current_metri
 )
 from context.table_maintenance.application.service.table.get_table_metric_trends import (
     GetTableMetricTrendsService,
-)
-from context.table_maintenance.application.service.table.known_table_outcome import (
-    KnownTableOutcome,
 )
 from context.table_maintenance.application.service.table.list_table_commits import (
     ListTableCommitsService,
@@ -38,12 +29,6 @@ from context.table_maintenance.application.service.table.plan_table_maintenance 
 from context.table_maintenance.application.service.table.process_table_hint import (
     ProcessTableHintService,
 )
-from context.table_maintenance.application.service.table.register_discovered_table import (
-    register_discovered_table,
-)
-from context.table_maintenance.application.service.table.registration_outcome import (
-    RegistrationOutcome,
-)
 from context.table_maintenance.application.service.table.set_table_priority import (
     SetTablePriorityService,
 )
@@ -58,9 +43,6 @@ from context.table_maintenance.application.service.table.trigger_table_reconcili
 )
 
 __all__ = [
-    "DiscoveryDecider",
-    "KnownTableOutcome",
-    "apply_discovery_to_known_table",
     "GetEffectivePoliciesService",
     "GetTableService",
     "GetTableCurrentMetricsService",
@@ -70,10 +52,8 @@ __all__ = [
     "ListTablesService",
     "PlanTableMaintenanceService",
     "ProcessTableHintService",
-    "RegistrationOutcome",
     "SetTablePriorityService",
     "SyncDiscoveredTablesService",
     "TriggerTableMaintenanceService",
     "TriggerTableReconciliationService",
-    "register_discovered_table",
 ]

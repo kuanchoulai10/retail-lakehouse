@@ -17,6 +17,9 @@ from context.table_maintenance.application.domain.model.table.default_operation_
 from context.table_maintenance.application.domain.model.table.default_partition_selection_settings import (
     DEFAULT_PARTITION_SELECTION_SETTINGS,
 )
+from context.table_maintenance.application.domain.model.table.discovery_applied import (
+    DiscoveryApplied,
+)
 from context.table_maintenance.application.domain.model.table.invalid_table_transition import (
     InvalidTableTransition,
 )
@@ -63,6 +66,7 @@ __all__ = [
     "TABLE_METRIC_COUNT_FIELDS",
     "AppliedPolicyRef",
     "AttentionMark",
+    "DiscoveryApplied",
     "InvalidTableTransition",
     "MetricTimeRange",
     "OperationCooldowns",

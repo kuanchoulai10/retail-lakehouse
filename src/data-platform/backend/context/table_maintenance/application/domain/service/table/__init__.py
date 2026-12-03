@@ -5,6 +5,9 @@ from __future__ import annotations
 from context.table_maintenance.application.domain.service.table.any_condition_holds import (
     any_condition_holds,
 )
+from context.table_maintenance.application.domain.service.table.apply_discovery import (
+    apply_discovery,
+)
 from context.table_maintenance.application.domain.service.table.assess_maintenance import (
     assess_maintenance,
 )
@@ -38,6 +41,7 @@ from context.table_maintenance.application.domain.service.table.track_over_targe
 
 __all__ = [
     "any_condition_holds",
+    "apply_discovery",
     "assess_maintenance",
     "group_partitions_by_spec",
     "compute_reducible_files",

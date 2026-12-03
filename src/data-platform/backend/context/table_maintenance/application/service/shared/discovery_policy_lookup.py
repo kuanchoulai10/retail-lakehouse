@@ -1,4 +1,4 @@
-"""Define the DiscoveryDecider."""
+"""Define the DiscoveryPolicyLookup."""
 
 from __future__ import annotations
 
@@ -7,10 +7,13 @@ from typing import TYPE_CHECKING
 from context.table_maintenance.application.domain.model.shared import CatalogId, NamespaceId
 from context.table_maintenance.application.domain.model.table import TableStatus
 from context.table_maintenance.application.domain.service.shared import nearest_discovery_policy
-from context.table_maintenance.application.domain.service.table_discovery_policy import decide_table_discovery
+from context.table_maintenance.application.domain.service.table_discovery_policy import (
+    catalog_could_manage_tables,
+    decide_table_discovery,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
     from context.table_maintenance.application.domain.model.catalog import Catalog
     from context.table_maintenance.application.domain.model.namespace import Namespace
@@ -31,15 +34,15 @@ if TYPE_CHECKING:
 _LIVE = (TableStatus.MANAGED, TableStatus.UNMANAGED, TableStatus.UNDECIDED)
 
 
-class DiscoveryDecider:
-    """Decide discovered tables by their nearest discovery policy, from the places read once.
+class DiscoveryPolicyLookup:
+    """Read and keep the discovery policies of a catalog's places, and decide discovered tables by the nearest one.
 
     A scan reads its catalog's record and all its namespaces once (``for_catalog``) and decides every
     table it lists from them, together with the policy the table itself holds; a catalog event reads
     only the catalog and the namespaces enclosing its one table (``for_table``). Either way the
     decision is ``decide_table_discovery``'s over ``nearest_discovery_policy``, so a table with no
     policy on its walk is not managed, and nothing decided it. Each policy is read once, when first
-    needed.
+    needed, and kept for the rest of the scan.
     """
 
     def __init__(  # noqa: PLR0913
@@ -75,7 +78,7 @@ class DiscoveryDecider:
         policies_repo: TableDiscoveryPoliciesRepo,
         placements: PolicyPlacementsStore,
         tables_repo: TablesRepo,
-    ) -> DiscoveryDecider:
+    ) -> DiscoveryPolicyLookup:
         """Read the catalog's record, its namespaces and their policies, to decide any table in it."""
         return cls(
             catalog,
@@ -93,7 +96,7 @@ class DiscoveryDecider:
         catalogs_repo: CatalogsRepo,
         namespaces_repo: NamespacesRepo,
         policies_repo: TableDiscoveryPoliciesRepo,
-    ) -> DiscoveryDecider:
+    ) -> DiscoveryPolicyLookup:
         """Read the catalog and the namespaces enclosing one table, and their policies, to decide that table."""
         enclosing = NamespaceId.enclosing(name.catalog, name.namespace)
         catalog = catalogs_repo.get(CatalogId(name.catalog))
@@ -115,25 +118,32 @@ class DiscoveryDecider:
             return self._catalog_has_policy
         return any(place.discovery_policy_id is not None for place in self._places())
 
-    def can_include_any(self) -> bool:
+    def could_manage_any(self) -> bool:
         """Return whether a discovery policy attached in the catalog could include some table.
 
-        Read ``for_catalog``, this says whether a table in the catalog could end up managed. When it
-        cannot (no policy is attached anywhere in it, or every attached policy only excludes), every
-        table there is not managed, so a catalog-wide scan unmanages the stored tables without reading
-        the catalog. The catalog's tables are read only when its record and namespaces hold no policy
-        that includes.
+        Read ``for_catalog``, this says whether a table in the catalog could end up managed
+        (``catalog_could_manage_tables``). When it cannot (no policy is attached anywhere in it, or every
+        attached policy only excludes), every table there is not managed, so a catalog-wide scan unmanages
+        the stored tables without reading the catalog. A catalog the placements say holds no policy is
+        answered without reading anything more. Otherwise the catalog's tables are read only when its
+        record and namespaces hold no policy that includes.
         """
         if not self.has_any_policy():
-            return False
-        if self._any_includes(place.discovery_policy_id for place in self._places()):
-            return True
-        return self._any_includes(table.discovery_policy_id for table in self._catalog_tables())
+            return catalog_could_manage_tables((), ())
+        return catalog_could_manage_tables(self._place_policies(), self._table_policies())
 
-    def _any_includes(self, policy_ids: Iterable[TableDiscoveryPolicyId | None]) -> bool:
+    def _place_policies(self) -> Iterator[TableDiscoveryPolicy]:
+        yield from self._cached(place.discovery_policy_id for place in self._places())
+
+    def _table_policies(self) -> Iterator[TableDiscoveryPolicy]:
+        yield from self._cached(table.discovery_policy_id for table in self._catalog_tables())
+
+    def _cached(self, policy_ids: Iterable[TableDiscoveryPolicyId | None]) -> Iterator[TableDiscoveryPolicy]:
         held = [policy_id for policy_id in policy_ids if policy_id is not None]
         self._read(held)
-        return any(policy_id in self._policies and self._policies[policy_id].can_include() for policy_id in held)
+        for policy_id in held:
+            if policy_id in self._policies:
+                yield self._policies[policy_id]
 
     def _catalog_tables(self) -> list[Table]:
         if self._tables_repo is None:

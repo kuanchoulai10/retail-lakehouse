@@ -46,7 +46,7 @@ from context.table_maintenance.application.domain.model.table_discovery_policy i
 )
 from context.table_maintenance.application.domain.model.table_maintenance_policy import TableMaintenancePolicyName
 from context.table_maintenance.application.exceptions import ConcurrentUpdateError, ConflictError
-from context.table_maintenance.application.service.table import apply_discovery_to_known_table
+from context.table_maintenance.application.service.shared import apply_discovery_to_known_table
 from tests.context.table_maintenance.fakes.in_memory_tables_repo import InMemoryTablesRepo
 from tests.context.table_maintenance.fakes.recording_send_table_change_gateway import (
     RecordingSendTableChangeGateway,
