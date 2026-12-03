@@ -47,13 +47,15 @@ def register_discovered_table(
     if not table.is_managed:
         return RegistrationOutcome.UNMANAGED
     notification = TableManagementChange.MANAGED.notification()
-    if notification is not None:
-        table_change_gateway.send(
-            SendTableChangeGatewayInput(
-                table_uuid=table.id.value,
-                table_name=name.fully_qualified(),
-                change=notification.value,
-                is_managed=table.is_managed,
-            )
+    if notification is None:
+        msg = "a table becoming managed must notify the runtime"
+        raise AssertionError(msg)
+    table_change_gateway.send(
+        SendTableChangeGatewayInput(
+            table_uuid=table.id.value,
+            table_name=name.fully_qualified(),
+            change=notification.value,
+            is_managed=table.is_managed,
         )
+    )
     return RegistrationOutcome.MANAGED
