@@ -1,5 +1,7 @@
 # 16. The Spark adapter writes Iceberg procedure calls
 
+**2026-12-03:** the run's content is turned into the port's typed job inside `SubmitMaintenanceOperationService` (KCL-120); `gateway_job_of` no longer exists.
+
 Date: 2026-11-24
 
 Status: Accepted. Supersedes the placement in ADR 0004 (where clauses rendered in the domain); its escaping rule stands.
