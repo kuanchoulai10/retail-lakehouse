@@ -11,7 +11,7 @@ from context.catalog.application.port.inbound.view import (
     GetViewUseCaseOutput,
 )
 from context.catalog.application.port.outbound.view import ViewId
-from context.catalog.application.service.view.view_output_fields import view_output_fields
+from context.catalog.application.service.shared import view_output_fields
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.view import ViewsRepo

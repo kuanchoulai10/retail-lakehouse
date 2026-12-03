@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from context.catalog.application.domain.model.catalog import (
     Catalog,
     CatalogType,
+    ConnectionConfig,
 )
 from context.catalog.application.exceptions import (
     CatalogUnavailableError,
@@ -24,15 +25,7 @@ from context.catalog.application.port.outbound.catalog import (
     CatalogId,
     CreateCatalogContentGrantGatewayInput,
 )
-from context.catalog.application.service.catalog.catalog_output_fields import (
-    catalog_output_fields,
-)
-from context.catalog.application.service.catalog.connection_config_from_request import (
-    connection_config_from_request,
-)
-from context.catalog.application.service.catalog.storage_config_from_request import (
-    storage_config_from_request,
-)
+from context.catalog.application.service.shared import catalog_output_fields, storage_config_from_request
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.catalog import (
@@ -42,6 +35,22 @@ if TYPE_CHECKING:
 
 _GRANT_ERRORS = (CatalogUnavailableError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError)
 _CATALOG_TYPES = ", ".join(CatalogType)
+
+
+def _connection_config_from_request(data: dict[str, Any]) -> ConnectionConfig:
+    """Read a form's connection config through ``ConnectionConfig.from_primitives``, or raise ValidationError.
+
+    A connection read back from the catalog service may lack authentication parameters, but
+    a form must give them, so a config without ``authentication`` is refused. The message
+    names the field under ``connection_config`` and never carries a secret.
+    """
+    try:
+        config = ConnectionConfig.from_primitives(data)
+    except ValueError as exc:
+        raise ValidationError(f"connection_config.{exc}") from None
+    if config.authentication is None:
+        raise ValidationError("connection_config.authentication: Field required")
+    return config
 
 
 class CreateCatalogService(CreateCatalogUseCase):
@@ -77,7 +86,7 @@ class CreateCatalogService(CreateCatalogUseCase):
         if request.connection_config is not None:
             if catalog_type is not CatalogType.EXTERNAL:
                 raise ValidationError("connection_config applies only to EXTERNAL catalogs")
-            connection_config = connection_config_from_request(request.connection_config)
+            connection_config = _connection_config_from_request(request.connection_config)
         elif catalog_type is CatalogType.EXTERNAL:
             raise ValidationError("an EXTERNAL catalog needs a connection_config")
         created = self._catalogs_repo.create(

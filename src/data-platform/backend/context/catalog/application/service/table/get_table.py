@@ -10,8 +10,7 @@ from context.catalog.application.port.inbound.table import (
     GetTableUseCaseOutput,
 )
 from context.catalog.application.port.outbound.table import TableId
-from context.catalog.application.service.table.load_table import load_table
-from context.catalog.application.service.table.table_output_fields import table_output_fields
+from context.catalog.application.service.shared import load_table, table_output_fields
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.table import TablesRepo

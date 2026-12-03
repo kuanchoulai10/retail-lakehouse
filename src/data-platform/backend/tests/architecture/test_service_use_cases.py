@@ -28,20 +28,7 @@ if TYPE_CHECKING:
 
 # Pending moves (KCL-120). Each task removes what it re-homes; Task 7 deletes these constants.
 PENDING_STRAY: dict[str, frozenset[str]] = {
-    "catalog": frozenset(
-        {
-            "catalog/catalog_output_fields.py",
-            "catalog/connection_config_from_request.py",
-            "catalog/storage_config_from_request.py",
-            "generic_table/generic_table_output_fields.py",
-            "table/load_table.py",
-            "table/load_table_and_catalog.py",
-            "table/partition_spec_from_request.py",
-            "table/table_output_fields.py",
-            "table/table_property_output_fields.py",
-            "view/view_output_fields.py",
-        }
-    ),
+    "catalog": frozenset(),
     "table_maintenance": frozenset(),
 }
 PENDING_LONELY_SHARED: dict[str, set[str]] = {

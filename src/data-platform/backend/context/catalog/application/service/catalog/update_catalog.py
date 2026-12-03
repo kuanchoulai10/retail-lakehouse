@@ -15,12 +15,7 @@ from context.catalog.application.port.inbound.catalog import (
     UpdateCatalogUseCaseOutput,
 )
 from context.catalog.application.port.outbound.catalog import CatalogId
-from context.catalog.application.service.catalog.catalog_output_fields import (
-    catalog_output_fields,
-)
-from context.catalog.application.service.catalog.storage_config_from_request import (
-    storage_config_from_request,
-)
+from context.catalog.application.service.shared import catalog_output_fields, storage_config_from_request
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.catalog import CatalogsRepo

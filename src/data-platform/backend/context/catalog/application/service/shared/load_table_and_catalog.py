@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from context.catalog.application.exceptions import NotFoundError
 from context.catalog.application.port.outbound.catalog import CatalogId
-from context.catalog.application.service.table.load_table import load_table
+from context.catalog.application.service.shared.load_table import load_table
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.catalog import Catalog, CatalogsRepo

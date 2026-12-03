@@ -141,7 +141,7 @@ def test_create_table_refuses_duplicate_or_blank_field_names(tables_repo: InMemo
 
 def test_create_table_refuses_an_unknown_partition_source(tables_repo: InMemoryTablesRepo):
     """A partition field must name a schema field."""
-    with pytest.raises(ValidationError, match="nope"):
+    with pytest.raises(InvariantViolation, match="nope"):
         _create(
             tables_repo,
             partition_fields=(CreateTableUseCaseInput.PartitionField(source_column="nope", transform="identity"),),
@@ -151,7 +151,7 @@ def test_create_table_refuses_an_unknown_partition_source(tables_repo: InMemoryT
 @pytest.mark.parametrize("transform", ["bucket", "bucket[0]", "truncate[x]", "weekly", ""])
 def test_create_table_refuses_an_unknown_transform(tables_repo: InMemoryTablesRepo, transform: str):
     """Only the Iceberg partition transforms are allowed."""
-    with pytest.raises(ValidationError, match="transform"):
+    with pytest.raises(InvariantViolation, match="transform"):
         _create(
             tables_repo,
             partition_fields=(CreateTableUseCaseInput.PartitionField(source_column="order_id", transform=transform),),

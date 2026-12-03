@@ -12,7 +12,7 @@ from context.catalog.application.port.inbound.view import (
     CreateViewUseCaseOutput,
 )
 from context.catalog.application.port.outbound.view import View, ViewId
-from context.catalog.application.service.view.view_output_fields import view_output_fields
+from context.catalog.application.service.shared import view_output_fields
 
 if TYPE_CHECKING:
     from collections.abc import Callable

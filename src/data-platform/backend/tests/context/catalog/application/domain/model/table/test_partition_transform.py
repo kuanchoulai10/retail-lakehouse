@@ -69,3 +69,52 @@ def test_equal_by_value():
     assert PartitionTransform(kind=PartitionTransformKind.BUCKET, argument=16) != PartitionTransform(
         kind=PartitionTransformKind.BUCKET, argument=32
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "transform"),
+    [
+        ("identity", PartitionTransform(kind=PartitionTransformKind.IDENTITY)),
+        ("year", PartitionTransform(kind=PartitionTransformKind.YEAR)),
+        ("month", PartitionTransform(kind=PartitionTransformKind.MONTH)),
+        ("day", PartitionTransform(kind=PartitionTransformKind.DAY)),
+        ("hour", PartitionTransform(kind=PartitionTransformKind.HOUR)),
+        ("void", PartitionTransform(kind=PartitionTransformKind.VOID)),
+        ("bucket[16]", PartitionTransform(kind=PartitionTransformKind.BUCKET, argument=16)),
+        ("bucket[1]", PartitionTransform(kind=PartitionTransformKind.BUCKET, argument=1)),
+        ("truncate[4]", PartitionTransform(kind=PartitionTransformKind.TRUNCATE, argument=4)),
+        ("truncate[100]", PartitionTransform(kind=PartitionTransformKind.TRUNCATE, argument=100)),
+    ],
+)
+def test_parse_reads_every_transform_form(text: str, transform: PartitionTransform):
+    """A transform a user writes is read in Iceberg's text form, the form ``text()`` writes back."""
+    assert PartitionTransform.parse(text) == transform
+    assert PartitionTransform.parse(text).text() == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "bucket",
+        "bucket[0]",
+        "bucket[016]",
+        "truncate[x]",
+        "truncate[-1]",
+        "weekly",
+        "",
+        "Day",
+        " day",
+        "day ",
+        "bucket[16] ",
+        "unknown",
+        "zorder[a,b]",
+    ],
+)
+def test_parse_refuses_an_unknown_transform(text: str):
+    """Only the Iceberg partition transforms are read; anything else is refused with the form's text."""
+    with pytest.raises(InvariantViolation) as refused:
+        PartitionTransform.parse(text)
+
+    assert str(refused.value) == (
+        f"partition transform {text!r} is not one of identity, year, month, day, hour, void, bucket[N] or truncate[W]"
+    )

@@ -10,11 +10,8 @@ from context.catalog.application.port.inbound.table import (
     CreateTableUseCaseInput,
     CreateTableUseCaseOutput,
 )
-from context.catalog.application.port.outbound.table import Schema, SchemaField, Table, TableId
-from context.catalog.application.service.table.partition_spec_from_request import (
-    partition_spec_from_request,
-)
-from context.catalog.application.service.table.table_output_fields import table_output_fields
+from context.catalog.application.port.outbound.table import PartitionSpec, Schema, SchemaField, Table, TableId
+from context.catalog.application.service.shared import table_output_fields
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.table import TablesRepo
@@ -57,7 +54,9 @@ class CreateTableService(CreateTableUseCase):
         table = Table.define(
             id=table_id,
             schema=schema,
-            partition_spec=partition_spec_from_request(schema, request.partition_fields),
+            partition_spec=PartitionSpec.for_new_table(
+                schema, [(field.source_column, field.transform) for field in request.partition_fields]
+            ),
             location=location,
             properties=request.properties,
         )

@@ -11,7 +11,7 @@ from context.catalog.application.port.inbound.table import (
     ListTablePartitionSpecVersionsUseCaseOutput,
 )
 from context.catalog.application.port.outbound.table import TableId
-from context.catalog.application.service.table.load_table import load_table
+from context.catalog.application.service.shared import load_table
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

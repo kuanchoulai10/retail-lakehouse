@@ -9,9 +9,7 @@ from context.catalog.application.port.inbound.catalog import (
     ListCatalogsUseCaseInput,
     ListCatalogsUseCaseOutput,
 )
-from context.catalog.application.service.catalog.catalog_output_fields import (
-    catalog_output_fields,
-)
+from context.catalog.application.service.shared import catalog_output_fields
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.catalog import CatalogsRepo

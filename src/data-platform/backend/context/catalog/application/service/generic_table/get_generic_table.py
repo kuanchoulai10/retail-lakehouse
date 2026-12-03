@@ -11,9 +11,7 @@ from context.catalog.application.port.inbound.generic_table import (
     GetGenericTableUseCaseOutput,
 )
 from context.catalog.application.port.outbound.generic_table import GenericTableId
-from context.catalog.application.service.generic_table.generic_table_output_fields import (
-    generic_table_output_fields,
-)
+from context.catalog.application.service.shared import generic_table_output_fields
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.generic_table import GenericTablesRepo
