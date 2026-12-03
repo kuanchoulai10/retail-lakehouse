@@ -2,8 +2,8 @@
 
 Three rules, each checked by reading source with ``ast``:
   1. A service module holds one public definition, a class whose base is a
-     ``*UseCase`` ABC of the inbound port of the same aggregate. An aggregate's
-     ``__init__.py`` only imports and re-exports.
+     ``*UseCase`` ABC of the inbound port of the same aggregate. Every package
+     ``__init__.py`` of the service tree only imports and re-exports.
   2. Use-case ABCs and service classes pair one to one.
   3. Each ``service/shared/`` module is used by at least two use-case modules,
      directly or through another ``shared/`` module. ``service/shared/`` is flat,
@@ -262,6 +262,43 @@ def test_re_exports_and_private_names_in_an_aggregate_init_are_not_stray(tmp_pat
     root, package = _widget_context(
         tmp_path,
         {**_MAKE_PORT, f"{_SERVICE}/make_widget.py": _service("MakeWidget"), f"{_SERVICE}/__init__.py": init},
+    )
+
+    assert stray_service_files(root, package) == set()
+
+
+@pytest.mark.parametrize(
+    ("init", "reported"),
+    [
+        (f"{_SHARED}/__init__.py", "shared/__init__.py"),
+        ("application/service/__init__.py", "__init__.py"),
+    ],
+    ids=["shared", "service"],
+)
+def test_a_helper_in_the_shared_or_service_init_is_stray(tmp_path: Path, init: str, reported: str):
+    """A public ``def`` in ``service/shared/__init__.py`` or ``service/__init__.py`` is reported too."""
+    source = '"""Use cases."""\n\nfrom __future__ import annotations\n\n\ndef shared_helper() -> None:\n    pass\n'
+    root, package = _widget_context(
+        tmp_path, {**_MAKE_PORT, f"{_SERVICE}/make_widget.py": _service("MakeWidget"), init: source}
+    )
+
+    assert stray_service_files(root, package) == {reported}
+
+
+def test_re_exports_in_the_shared_and_service_inits_are_not_stray(tmp_path: Path):
+    """``service/shared/__init__.py`` and ``service/__init__.py`` may import, re-export and set ``__all__``."""
+    shared_init = (
+        'from PKG.application.service.shared.widget_loader import widget_loader\n\n__all__ = ["widget_loader"]\n'
+    )
+    root, package = _widget_context(
+        tmp_path,
+        {
+            **_MAKE_PORT,
+            f"{_SHARED}/widget_loader.py": _LOADER,
+            f"{_SHARED}/__init__.py": shared_init,
+            "application/service/__init__.py": '"""Use case implementations."""\n',
+            f"{_SERVICE}/make_widget.py": _service("MakeWidget"),
+        },
     )
 
     assert stray_service_files(root, package) == set()

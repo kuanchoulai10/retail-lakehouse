@@ -50,13 +50,20 @@ def _aggregate_modules(root: Path) -> dict[str, Path]:
     return {key: path for key, path in _service_modules(root).items() if key.partition("/")[0] != SHARED}
 
 
-def _aggregate_inits(root: Path) -> dict[str, Path]:
-    """Return every ``__init__.py`` under ``service/<aggregate>/``, keyed ``"<aggregate>/__init__.py"``."""
+def _service_inits(root: Path) -> dict[str, Path]:
+    """Return every ``__init__.py`` of the service tree, ``service/`` and ``shared/`` included, keyed by path.
+
+    The keys are relative to ``service/``: ``"__init__.py"``, ``"shared/__init__.py"`` and
+    ``"<aggregate>/__init__.py"``.
+    """
     service_root = root.joinpath(*SERVICE_ROOTS)
     if not service_root.is_dir():
         return {}
-    inits = {path.relative_to(service_root).as_posix(): path for path in sorted(service_root.rglob(INIT))}
-    return {key: path for key, path in inits.items() if "/" in key and key.partition("/")[0] != SHARED}
+    return {
+        path.relative_to(service_root).as_posix(): path
+        for path in sorted(service_root.rglob(INIT))
+        if "__pycache__" not in path.parts
+    }
 
 
 def _public_definitions(tree: ast.Module) -> list[_Definition]:
@@ -136,10 +143,11 @@ def stray_service_files(root: Path, package: str) -> set[str]:
     ``*UseCase`` ABC imported from ``<package>.application.port.inbound.<same aggregate>``.
     A public name bound by assignment or ``type`` counts as a definition too. Private (``_``)
     names, ``logger`` and ``__all__`` are allowed beside it. ``shared/`` is not scanned.
-    An aggregate's ``__init__.py`` is stray when it defines a public ``def``, ``class`` or
-    name other than ``__all__``; imports and re-exports are allowed.
+    Any ``__init__.py`` of the service tree (``service/``, ``shared/`` or an aggregate's) is
+    stray when it defines a public ``def``, ``class`` or name other than ``__all__``; imports
+    and re-exports are allowed.
     """
-    stray_inits = {key for key, path in _aggregate_inits(root).items() if _defines_something(_parse(path))}
+    stray_inits = {key for key, path in _service_inits(root).items() if _defines_something(_parse(path))}
     return set(_aggregate_modules(root)) - use_case_service_files(root, package) | stray_inits
 
 
