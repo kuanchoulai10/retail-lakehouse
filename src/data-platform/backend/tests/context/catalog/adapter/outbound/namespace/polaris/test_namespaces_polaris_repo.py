@@ -374,3 +374,32 @@ def test_write_request_bytes_are_unchanged():
         b'{"updates":{"tier":"gold"}}',
         b"",
     ]
+
+
+def test_list_in_keeps_a_whitespace_only_level_polaris_holds():
+    """Polaris is the source of truth: a level of only spaces it holds is listed, not refused as a form would be."""
+    stub = PolarisStub()
+    stub.on("GET", NAMESPACES, httpx.Response(200, json={"namespaces": [[" "], ["raw"]]}))
+
+    found = NamespacesPolarisRepo(stub.client()).list_in(CatalogId.of("sales"), ())
+
+    assert [n.id.parts for n in found] == [(" ",), ("raw",)]
+
+
+def test_list_all_walks_below_a_whitespace_only_level():
+    """The walk lists a level of only spaces and the namespaces under it, as Polaris holds them."""
+    stub = PolarisStub()
+    stub.on("GET", CATALOGS, httpx.Response(200, json={"catalogs": [{"name": "sales"}]}))
+    stub.on(
+        "GET",
+        NAMESPACES,
+        httpx.Response(200, json={"namespaces": [[" "]]}),
+        httpx.Response(200, json={"namespaces": [[" ", "b"]]}),
+        httpx.Response(200, json={"namespaces": []}),
+    )
+    stub.on("GET", f"{NAMESPACES}/%20", httpx.Response(200, json={"namespace": [" "], "properties": {}}))
+    stub.on("GET", f"{NAMESPACES}/%20%1Fb", httpx.Response(200, json={"namespace": [" ", "b"], "properties": {}}))
+
+    found = NamespacesPolarisRepo(stub.client()).list_all()
+
+    assert [n.id.parts for n in found] == [(" ",), (" ", "b")]

@@ -25,7 +25,7 @@ class DeleteCatalogService(DeleteCatalogUseCase):
 
     def execute(self, request: DeleteCatalogUseCaseInput) -> DeleteCatalogUseCaseOutput:
         """Delete the catalog or raise NotFoundError."""
-        catalog_id = CatalogId.of(request.name)
+        catalog_id = CatalogId.from_names(request.name)
         if self._catalogs_repo.get(catalog_id) is None:
             raise NotFoundError(f"catalog {request.name} not found")
         self._catalogs_repo.delete(catalog_id)

@@ -36,7 +36,7 @@ class CreateViewService(CreateViewUseCase):
 
     def execute(self, request: CreateViewUseCaseInput) -> CreateViewUseCaseOutput:
         """Validate the form, create the view with one version and return it as the catalog saved it."""
-        view_id = ViewId.of(request.catalog, request.namespace, request.name)
+        view_id = ViewId.from_names(request.catalog, request.namespace, request.name)
         if not request.query.strip():
             raise ValidationError("a view needs a query")
         if not request.dialect.strip():

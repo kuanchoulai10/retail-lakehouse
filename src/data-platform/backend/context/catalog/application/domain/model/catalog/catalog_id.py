@@ -11,14 +11,19 @@ class CatalogId(EntityId):
 
     @classmethod
     def of(cls, name: str) -> CatalogId:
-        """Return the id of the catalog called ``name``.
+        """Return the id of the catalog called ``name``, as the catalog service holds it.
 
-        Raise InvariantViolation when the name is blank or holds U+001F, which joins a catalog to
-        its namespace parts in a child's id; such a name would reroute child operations to another catalog.
+        Raise InvariantViolation when the name holds U+001F, which joins a catalog to its namespace
+        parts in a child's id; such a name would reroute child operations to another catalog.
         """
-        reject_blank("catalog name", name)
         reject_unit_separator("catalog name", name)
         return cls(name)
+
+    @classmethod
+    def from_names(cls, name: str) -> CatalogId:
+        """Return the id of the catalog a user names; InvariantViolation when the name is blank, then as ``of``."""
+        reject_blank("catalog name", name)
+        return cls.of(name)
 
     @property
     def name(self) -> str:

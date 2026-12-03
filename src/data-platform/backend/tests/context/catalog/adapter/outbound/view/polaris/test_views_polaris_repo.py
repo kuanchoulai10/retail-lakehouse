@@ -351,3 +351,13 @@ def test_create_request_bytes_are_unchanged():
         b'"spark","engine-version":"1.0.0"},"representations":[{"type":"sql","sql":"SELECT 1","dialect":"spark"}],'
         b'"default-namespace":["retail","a.b"]},"properties":{"comment":"c"}}'
     )
+
+
+def test_list_in_keeps_a_whitespace_only_name_polaris_holds():
+    """Polaris is the source of truth: a view named only spaces is listed, not refused as a form would be."""
+    stub = PolarisStub()
+    stub.on("GET", VIEWS, httpx.Response(200, json={"identifiers": [{"namespace": ["retail"], "name": " "}]}))
+
+    found = ViewsPolarisRepo(stub.client()).list_in(NamespaceId.of("sales", ("retail",)))
+
+    assert [view_id.name for view_id in found] == [" "]

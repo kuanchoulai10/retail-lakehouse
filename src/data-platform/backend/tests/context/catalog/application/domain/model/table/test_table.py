@@ -336,13 +336,13 @@ def test_column_paths_prefer_a_higher_schema_id_over_a_lower_one_when_the_curren
         ("sales", ("a\x1fb",), " ", "namespace parts must not contain the unit separator U+001F"),
     ],
 )
-def test_table_id_refuses_a_blank_component_with_the_forms_text(catalog, namespace, name, message):
+def test_table_id_from_names_refuses_a_blank_component_with_the_forms_text(catalog, namespace, name, message):
     """A blank catalog, no namespace, a blank part or a blank name is refused with the form's text.
 
     The namespace is checked whole before the name, as the form did.
     """
     with pytest.raises(InvariantViolation) as refused:
-        TableId.of(catalog, namespace, name)
+        TableId.from_names(catalog, namespace, name)
 
     assert str(refused.value) == message
 
@@ -355,17 +355,29 @@ def test_table_id_in_a_valid_multi_level_namespace_still_builds():
 
 
 @pytest.mark.parametrize(("namespace", "name"), [((), "t"), (("a",), ""), (("a",), "x\x1fy"), ((" ",), "t")])
-def test_table_id_rejects_bad_parts(namespace: tuple[str, ...], name: str):
+def test_table_id_from_names_rejects_bad_parts(namespace: tuple[str, ...], name: str):
     """A table needs a namespace, a name without U+001F, and no blank part."""
     with pytest.raises(InvariantViolation):
-        TableId.of("sales", namespace, name)
+        TableId.from_names("sales", namespace, name)
 
 
 @pytest.mark.parametrize(
     ("catalog", "namespace", "name"),
     [("a\x1fb", ("c",), "t"), ("sales", ("a\x1fb",), "t"), ("sales", ("a",), "t\x1fu")],
 )
-def test_table_id_refuses_the_unit_separator_anywhere(catalog: str, namespace: tuple[str, ...], name: str):
+def test_table_id_from_names_refuses_the_unit_separator_anywhere(catalog: str, namespace: tuple[str, ...], name: str):
     """U+001F in the catalog, a part or the name is refused, never another table's id."""
     with pytest.raises(InvariantViolation, match="must not contain the unit separator U\\+001F"):
-        TableId.of(catalog, namespace, name)
+        TableId.from_names(catalog, namespace, name)
+
+
+def test_table_id_of_keeps_whitespace_only_names():
+    """``of`` holds only the structural rule, so an object Polaris holds under blank names still has an id."""
+    built = TableId.of(" ", (" ", "a"), "  ")
+
+    assert (built.catalog, built.namespace, built.name) == (" ", (" ", "a"), "  ")
+
+
+def test_table_id_from_names_builds_the_same_id_as_of():
+    """Names a user gives that pass the form's rules are the same id ``of`` builds."""
+    assert TableId.from_names("sales", ("a.b", "c d"), "x y") == TableId.of("sales", ("a.b", "c d"), "x y")

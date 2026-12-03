@@ -73,7 +73,7 @@ class CreateCatalogService(CreateCatalogUseCase):
 
     def execute(self, request: CreateCatalogUseCaseInput) -> CreateCatalogUseCaseOutput:
         """Validate the form, save the catalog and grant its content privilege."""
-        catalog_id = CatalogId.of(request.name.strip())
+        catalog_id = CatalogId.from_names(request.name.strip())
         default_base_location = request.default_base_location.strip()
         if not default_base_location:
             raise ValidationError("default base location must not be blank")

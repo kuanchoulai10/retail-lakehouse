@@ -20,15 +20,25 @@ class GenericTableId(EntityId):
 
     @classmethod
     def of(cls, catalog: str, namespace: tuple[str, ...], name: str) -> GenericTableId:
-        """Return the id of the generic table ``name`` in the namespace ``namespace`` of ``catalog``.
+        """Return the id of the generic table ``name`` in ``namespace`` of ``catalog``, as the catalog service holds it.
+
+        Raise InvariantViolation on a U+001F inside the catalog, a namespace part or the name.
+        """
+        reject_unit_separator("catalog name", catalog)
+        reject_unit_separator("namespace parts", *namespace)
+        reject_unit_separator("generic table name", name)
+        return cls(_SEPARATOR.join((catalog, *namespace, name)))
+
+    @classmethod
+    def from_names(cls, catalog: str, namespace: tuple[str, ...], name: str) -> GenericTableId:
+        """Return the id of the generic table a user names.
 
         Raise InvariantViolation when the namespace breaks ``reject_invalid_namespace_path``, then
-        when the name is blank or holds U+001F, which joins the parts in a path.
+        when the name is blank, then as ``of``.
         """
         reject_invalid_namespace_path(catalog, namespace)
         reject_blank("generic table name", name)
-        reject_unit_separator("generic table name", name)
-        return cls(_SEPARATOR.join((catalog, *namespace, name)))
+        return cls.of(catalog, namespace, name)
 
     @property
     def catalog(self) -> str:

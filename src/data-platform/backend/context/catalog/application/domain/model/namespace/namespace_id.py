@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from base import EntityId
-from context.catalog.application.domain.model.shared import reject_invalid_namespace_path
+from context.catalog.application.domain.model.shared import reject_invalid_namespace_path, reject_unit_separator
 
 _SEPARATOR = "\x1f"
 
@@ -16,13 +16,23 @@ class NamespaceId(EntityId):
 
     @classmethod
     def of(cls, catalog: str, parts: tuple[str, ...]) -> NamespaceId:
-        """Return the id of the namespace made of ``parts`` in ``catalog``.
+        """Return the id of the namespace made of ``parts`` in ``catalog``, as the catalog service holds it.
+
+        Raise InvariantViolation on a U+001F inside the catalog or a part.
+        """
+        reject_unit_separator("catalog name", catalog)
+        reject_unit_separator("namespace parts", *parts)
+        return cls(_SEPARATOR.join((catalog, *parts)))
+
+    @classmethod
+    def from_names(cls, catalog: str, parts: tuple[str, ...]) -> NamespaceId:
+        """Return the id of the namespace a user names.
 
         Raise InvariantViolation for a blank catalog, no parts, a blank part, or a U+001F inside
-        the catalog or a part (``reject_invalid_namespace_path``).
+        the catalog or a part, in that order (``reject_invalid_namespace_path``).
         """
         reject_invalid_namespace_path(catalog, parts)
-        return cls(_SEPARATOR.join((catalog, *parts)))
+        return cls.of(catalog, parts)
 
     @property
     def catalog(self) -> str:

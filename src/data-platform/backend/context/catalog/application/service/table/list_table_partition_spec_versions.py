@@ -47,7 +47,7 @@ class ListTablePartitionSpecVersionsService(ListTablePartitionSpecVersionsUseCas
 
         The column paths are walked once for the table, not once per spec.
         """
-        table = load_table(self._tables_repo, TableId.of(request.catalog, request.namespace, request.name))
+        table = load_table(self._tables_repo, TableId.from_names(request.catalog, request.namespace, request.name))
         column_paths = table.column_paths()
         return ListTablePartitionSpecVersionsUseCaseOutput(
             default_spec_id=table.default_spec_id,

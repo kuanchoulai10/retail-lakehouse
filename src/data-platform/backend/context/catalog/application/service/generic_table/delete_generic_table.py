@@ -24,5 +24,5 @@ class DeleteGenericTableService(DeleteGenericTableUseCase):
 
     def execute(self, request: DeleteGenericTableUseCaseInput) -> DeleteGenericTableUseCaseOutput:
         """Drop the generic table; the repo raises NotFoundError for an unknown one."""
-        self._generic_tables_repo.delete(GenericTableId.of(request.catalog, request.namespace, request.name))
+        self._generic_tables_repo.delete(GenericTableId.from_names(request.catalog, request.namespace, request.name))
         return DeleteGenericTableUseCaseOutput()

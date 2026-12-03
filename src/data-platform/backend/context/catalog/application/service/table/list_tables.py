@@ -24,7 +24,7 @@ class ListTablesService(ListTablesUseCase):
 
     def execute(self, request: ListTablesUseCaseInput) -> ListTablesUseCaseOutput:
         """Validate the namespace and return its tables' identities."""
-        found = self._tables_repo.list_in(NamespaceId.of(request.catalog, request.namespace))
+        found = self._tables_repo.list_in(NamespaceId.from_names(request.catalog, request.namespace))
         return ListTablesUseCaseOutput(
             items=tuple(
                 ListTablesUseCaseOutput.Table(catalog=t.catalog, namespace=tuple(t.namespace), name=t.name)

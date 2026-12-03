@@ -22,10 +22,10 @@ def test_catalog_name_with_the_unit_separator_is_refused():
 
 
 @pytest.mark.parametrize("name", ["", "  ", "\x1f"])
-def test_catalog_id_refuses_a_blank_name(name: str):
+def test_catalog_id_from_names_refuses_a_blank_name(name: str):
     """A blank catalog name names no catalog, so it is refused with the catalog form's text."""
     with pytest.raises(InvariantViolation, match="^catalog name must not be blank$"):
-        CatalogId.of(name)
+        CatalogId.from_names(name)
 
 
 def test_catalog_id_refuses_the_unit_separator_as_an_invariant():
@@ -37,3 +37,13 @@ def test_catalog_id_refuses_the_unit_separator_as_an_invariant():
 def test_catalog_id_keeps_dots_and_spaces():
     """Dots and spaces are ordinary characters of a catalog name."""
     assert CatalogId.of("sales eu.west").name == "sales eu.west"
+
+
+def test_catalog_id_of_keeps_a_whitespace_only_name():
+    """``of`` holds only the structural rule, so a catalog Polaris holds under a blank name still has an id."""
+    assert CatalogId.of(" ").name == " "
+
+
+def test_catalog_id_from_names_builds_the_same_id_as_of():
+    """A name a user gives that passes the form's rules is the same id ``of`` builds."""
+    assert CatalogId.from_names("sales") == CatalogId.of("sales")

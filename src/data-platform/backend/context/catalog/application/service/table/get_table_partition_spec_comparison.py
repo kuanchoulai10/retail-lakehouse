@@ -39,7 +39,7 @@ class GetTablePartitionSpecComparisonService(GetTablePartitionSpecComparisonUseC
 
         Raises NotFoundError for an unknown table, spec or base. The first version has no base.
         """
-        table = load_table(self._tables_repo, TableId.of(request.catalog, request.namespace, request.name))
+        table = load_table(self._tables_repo, TableId.from_names(request.catalog, request.namespace, request.name))
         spec = _spec(table, request.spec_id)
         base = table.previous_partition_spec(spec.spec_id)
         if request.base_spec_id is not None:

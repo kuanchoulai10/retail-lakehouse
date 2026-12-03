@@ -24,5 +24,5 @@ class DeleteNamespaceService(DeleteNamespaceUseCase):
 
     def execute(self, request: DeleteNamespaceUseCaseInput) -> DeleteNamespaceUseCaseOutput:
         """Delete the namespace; the repo raises NotFoundError or ConflictError."""
-        self._namespaces_repo.delete(NamespaceId.of(request.catalog, request.namespace))
+        self._namespaces_repo.delete(NamespaceId.from_names(request.catalog, request.namespace))
         return DeleteNamespaceUseCaseOutput()

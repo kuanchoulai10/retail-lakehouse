@@ -759,3 +759,20 @@ def test_update_and_rename_request_bytes_are_unchanged():
         b'{"source":{"namespace":["retail"],"name":"orders"},"destination":{"namespace":["archive","a.b"],'
         b'"name":"orders_2025"}}',
     ]
+
+
+def test_list_in_keeps_a_whitespace_only_name_polaris_holds():
+    """Polaris is the source of truth: a table named only spaces is listed, not refused as a form would be."""
+    stub = PolarisStub()
+    stub.on(
+        "GET",
+        TABLES,
+        httpx.Response(
+            200,
+            json={"identifiers": [{"namespace": ["retail"], "name": " "}, {"namespace": ["retail"], "name": "orders"}]},
+        ),
+    )
+
+    found = TablesPolarisRepo(stub.client()).list_in(NamespaceId.of("sales", ("retail",)))
+
+    assert [table_id.name for table_id in found] == [" ", "orders"]

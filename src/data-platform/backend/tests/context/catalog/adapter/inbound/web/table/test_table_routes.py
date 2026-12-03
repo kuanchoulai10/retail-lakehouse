@@ -23,7 +23,7 @@ from context.catalog.application.port.inbound.table import (
     UpdateTablePropertiesUseCaseInput,
     UpdateTablePropertiesUseCaseOutput,
 )
-from context.catalog.application.service.table import GetTableService
+from context.catalog.application.service.table import CreateTableService, GetTableService
 from tests.context.catalog.adapter.inbound.web.web_test_support import StubUseCase, build_client
 from tests.context.catalog.fakes.in_memory_tables_repo import InMemoryTablesRepo
 
@@ -379,3 +379,36 @@ def test_blank_table_name_answers_422_with_the_reason():
     response = client.get(f"{BASE}/%20")
 
     assert (response.status_code, response.json()) == (422, {"detail": "table name must not be blank"})
+
+
+def _create_through_the_use_case(partition_fields: list[dict[str, str]]):
+    client = build_client(create_table=CreateTableService(InMemoryTablesRepo()))
+    body = {
+        "name": "orders",
+        "schema_fields": [{"name": "order_id", "type": "long", "required": True}],
+        "partition_fields": partition_fields,
+    }
+    return client.post(BASE, json=body)
+
+
+def test_unknown_partition_transform_answers_422_with_the_reason():
+    """A transform that is not Iceberg's answers 422 with the refusal's text, through the real use case."""
+    response = _create_through_the_use_case([{"source_column": "order_id", "transform": "weekly"}])
+
+    assert (response.status_code, response.json()) == (
+        422,
+        {
+            "detail": "partition transform 'weekly' is not one of identity, year, month, day, hour, "
+            "void, bucket[N] or truncate[W]"
+        },
+    )
+
+
+def test_unknown_partition_column_answers_422_with_the_reason():
+    """A partition field naming no schema column answers 422 with the refusal's text, through the real use case."""
+    response = _create_through_the_use_case([{"source_column": "nope", "transform": "identity"}])
+
+    assert (response.status_code, response.json()) == (
+        422,
+        {"detail": "partition source column 'nope' is not a schema field"},
+    )

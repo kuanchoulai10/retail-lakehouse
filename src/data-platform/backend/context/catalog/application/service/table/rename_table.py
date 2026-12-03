@@ -24,7 +24,7 @@ class RenameTableService(RenameTableUseCase):
 
     def execute(self, request: RenameTableUseCaseInput) -> RenameTableUseCaseOutput:
         """Validate both identities, rename, and return where the table now is."""
-        source = TableId.of(request.catalog, request.namespace, request.name)
-        target = TableId.of(request.catalog, request.target_namespace, request.target_name)
+        source = TableId.from_names(request.catalog, request.namespace, request.name)
+        target = TableId.from_names(request.catalog, request.target_namespace, request.target_name)
         self._tables_repo.rename(source, target)
         return RenameTableUseCaseOutput(catalog=target.catalog, namespace=tuple(target.namespace), name=target.name)

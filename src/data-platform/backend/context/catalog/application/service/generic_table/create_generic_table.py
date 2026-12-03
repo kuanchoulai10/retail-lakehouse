@@ -30,7 +30,7 @@ class CreateGenericTableService(CreateGenericTableUseCase):
 
     def execute(self, request: CreateGenericTableUseCaseInput) -> CreateGenericTableUseCaseOutput:
         """Validate the form, create the generic table and return it as the catalog saved it."""
-        table_id = GenericTableId.of(request.catalog, request.namespace, request.name)
+        table_id = GenericTableId.from_names(request.catalog, request.namespace, request.name)
         if not request.format.strip():
             raise ValidationError("a generic table needs a format")
         table = GenericTable(

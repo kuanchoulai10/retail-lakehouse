@@ -27,7 +27,7 @@ class ListTablePropertiesService(ListTablePropertiesUseCase):
 
     def execute(self, request: ListTablePropertiesUseCaseInput) -> ListTablePropertiesUseCaseOutput:
         """Return the resolved properties, or raise NotFoundError for an unknown table or catalog."""
-        table_id = TableId.of(request.catalog, request.namespace, request.name)
+        table_id = TableId.from_names(request.catalog, request.namespace, request.name)
         table, catalog = load_table_and_catalog(self._tables_repo, self._catalogs_repo, table_id)
         fields = table_property_output_fields(table, catalog)
         return ListTablePropertiesUseCaseOutput(

@@ -24,5 +24,5 @@ class DeleteTableService(DeleteTableUseCase):
 
     def execute(self, request: DeleteTableUseCaseInput) -> DeleteTableUseCaseOutput:
         """Drop the table; the repo raises NotFoundError for an unknown one."""
-        self._tables_repo.delete(TableId.of(request.catalog, request.namespace, request.name))
+        self._tables_repo.delete(TableId.from_names(request.catalog, request.namespace, request.name))
         return DeleteTableUseCaseOutput()

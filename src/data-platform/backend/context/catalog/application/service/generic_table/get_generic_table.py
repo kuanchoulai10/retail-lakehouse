@@ -26,7 +26,9 @@ class GetGenericTableService(GetGenericTableUseCase):
 
     def execute(self, request: GetGenericTableUseCaseInput) -> GetGenericTableUseCaseOutput:
         """Return the generic table or raise NotFoundError."""
-        table = self._generic_tables_repo.get(GenericTableId.of(request.catalog, request.namespace, request.name))
+        table = self._generic_tables_repo.get(
+            GenericTableId.from_names(request.catalog, request.namespace, request.name)
+        )
         if table is None:
             namespace = list(request.namespace)
             raise NotFoundError(

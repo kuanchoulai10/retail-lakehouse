@@ -26,7 +26,7 @@ class UpdateTablePropertiesService(UpdateTablePropertiesUseCase):
 
     def execute(self, request: UpdateTablePropertiesUseCaseInput) -> UpdateTablePropertiesUseCaseOutput:
         """Refuse a key both set and removed, then save; a changed table is a ConflictError asking to reload."""
-        table_id = TableId.of(request.catalog, request.namespace, request.name)
+        table_id = TableId.from_names(request.catalog, request.namespace, request.name)
         if not request.expected_uuid.strip():
             raise ValidationError("expected_uuid must be the uuid of the table as it was loaded")
         both = sorted(set(request.updates) & set(request.removals))

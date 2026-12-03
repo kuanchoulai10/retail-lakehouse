@@ -25,5 +25,5 @@ class GetTableService(GetTableUseCase):
 
     def execute(self, request: GetTableUseCaseInput) -> GetTableUseCaseOutput:
         """Return the table or raise NotFoundError."""
-        table = load_table(self._tables_repo, TableId.of(request.catalog, request.namespace, request.name))
+        table = load_table(self._tables_repo, TableId.from_names(request.catalog, request.namespace, request.name))
         return GetTableUseCaseOutput(**table_output_fields(table))

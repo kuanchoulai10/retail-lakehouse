@@ -26,7 +26,7 @@ class GetCatalogService(GetCatalogUseCase):
 
     def execute(self, request: GetCatalogUseCaseInput) -> GetCatalogUseCaseOutput:
         """Return the catalog or raise NotFoundError."""
-        catalog = self._catalogs_repo.get(CatalogId.of(request.name))
+        catalog = self._catalogs_repo.get(CatalogId.from_names(request.name))
         if catalog is None:
             raise NotFoundError(f"catalog {request.name} not found")
         return GetCatalogUseCaseOutput(**catalog_output_fields(catalog))

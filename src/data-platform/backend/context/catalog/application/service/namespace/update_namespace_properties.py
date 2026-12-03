@@ -25,7 +25,7 @@ class UpdateNamespacePropertiesService(UpdateNamespacePropertiesUseCase):
 
     def execute(self, request: UpdateNamespacePropertiesUseCaseInput) -> UpdateNamespacePropertiesUseCaseOutput:
         """Refuse a key that is both set and removed, then apply the change."""
-        namespace_id = NamespaceId.of(request.catalog, request.namespace)
+        namespace_id = NamespaceId.from_names(request.catalog, request.namespace)
         both = sorted(set(request.updates) & set(request.removals))
         if both:
             raise ValidationError(f"properties cannot be both updated and removed: {', '.join(both)}")

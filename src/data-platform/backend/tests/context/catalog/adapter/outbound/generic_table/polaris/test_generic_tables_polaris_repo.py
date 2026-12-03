@@ -299,3 +299,13 @@ def test_create_request_bytes_are_unchanged():
         b'{"name":"events","format":"delta","base-location":"s3://w/events","doc":"clicks",'
         b'"properties":{"owner":"data-eng"}}'
     )
+
+
+def test_list_in_keeps_a_whitespace_only_name_polaris_holds():
+    """Polaris is the source of truth: a generic table named only spaces is listed, not refused as a form would be."""
+    stub = PolarisStub()
+    stub.on("GET", TABLES, httpx.Response(200, json={"identifiers": [{"namespace": ["retail"], "name": " "}]}))
+
+    found = GenericTablesPolarisRepo(stub.client()).list_in(NamespaceId.of("sales", ("retail",)))
+
+    assert [table_id.name for table_id in found] == [" "]

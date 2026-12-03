@@ -25,7 +25,7 @@ class GetNamespaceService(GetNamespaceUseCase):
 
     def execute(self, request: GetNamespaceUseCaseInput) -> GetNamespaceUseCaseOutput:
         """Return the namespace or raise NotFoundError."""
-        namespace = self._namespaces_repo.get(NamespaceId.of(request.catalog, request.namespace))
+        namespace = self._namespaces_repo.get(NamespaceId.from_names(request.catalog, request.namespace))
         if namespace is None:
             raise NotFoundError(f"namespace {list(request.namespace)} not found in catalog {request.catalog}")
         return GetNamespaceUseCaseOutput(

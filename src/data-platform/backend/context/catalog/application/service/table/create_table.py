@@ -48,7 +48,7 @@ class CreateTableService(CreateTableUseCase):
 
     def execute(self, request: CreateTableUseCaseInput) -> CreateTableUseCaseOutput:
         """Validate the form, create the table and return it as the catalog saved it."""
-        table_id = TableId.of(request.catalog, request.namespace, request.name)
+        table_id = TableId.from_names(request.catalog, request.namespace, request.name)
         schema = _schema(request.schema_fields)
         location = request.location.strip() if request.location and request.location.strip() else None
         table = Table.define(

@@ -30,7 +30,7 @@ class UpdateCatalogService(UpdateCatalogUseCase):
 
     def execute(self, request: UpdateCatalogUseCaseInput) -> UpdateCatalogUseCaseOutput:
         """Save the change; a catalog changed since the caller loaded it is a conflict to reload."""
-        catalog_id = CatalogId.of(request.name)
+        catalog_id = CatalogId.from_names(request.name)
         default_base_location = request.default_base_location.strip()
         if not default_base_location:
             raise ValidationError("default base location must not be blank")

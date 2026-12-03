@@ -18,7 +18,7 @@ def load_table_and_catalog(
 ) -> tuple[Table, Catalog]:
     """Return the table and the catalog that holds it, whose table defaults apply; NotFoundError for either missing."""
     table = load_table(tables_repo, table_id)
-    catalog = catalogs_repo.get(CatalogId.of(table_id.catalog))
+    catalog = catalogs_repo.get(CatalogId.from_names(table_id.catalog))
     if catalog is None:
         raise NotFoundError(f"catalog {table_id.catalog} not found")
     return table, catalog

@@ -25,7 +25,7 @@ class CreateNamespaceService(CreateNamespaceUseCase):
 
     def execute(self, request: CreateNamespaceUseCaseInput) -> CreateNamespaceUseCaseOutput:
         """Validate the parts, save the namespace and return it as saved."""
-        namespace_id = NamespaceId.of(request.catalog, request.namespace)
+        namespace_id = NamespaceId.from_names(request.catalog, request.namespace)
         saved = self._namespaces_repo.create(Namespace(id=namespace_id, properties=dict(request.properties)))
         return CreateNamespaceUseCaseOutput(
             catalog=saved.catalog, namespace=tuple(saved.parts), properties=dict(saved.properties)

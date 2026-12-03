@@ -24,7 +24,7 @@ class ListGenericTablesService(ListGenericTablesUseCase):
 
     def execute(self, request: ListGenericTablesUseCaseInput) -> ListGenericTablesUseCaseOutput:
         """Validate the namespace and return its generic tables' identities."""
-        found = self._generic_tables_repo.list_in(NamespaceId.of(request.catalog, request.namespace))
+        found = self._generic_tables_repo.list_in(NamespaceId.from_names(request.catalog, request.namespace))
         return ListGenericTablesUseCaseOutput(
             items=tuple(
                 ListGenericTablesUseCaseOutput.GenericTable(

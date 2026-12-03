@@ -37,7 +37,7 @@ class GetTableSchemaComparisonService(GetTableSchemaComparisonUseCase):
 
         Raises NotFoundError for an unknown table, schema or base. The first version has no base.
         """
-        table = load_table(self._tables_repo, TableId.of(request.catalog, request.namespace, request.name))
+        table = load_table(self._tables_repo, TableId.from_names(request.catalog, request.namespace, request.name))
         schema = _schema(table, request.schema_id)
         base = table.previous_schema(schema.schema_id)
         if request.base_schema_id is not None:

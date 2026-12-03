@@ -26,7 +26,7 @@ class GetViewService(GetViewUseCase):
 
     def execute(self, request: GetViewUseCaseInput) -> GetViewUseCaseOutput:
         """Return the view or raise NotFoundError."""
-        view = self._views_repo.get(ViewId.of(request.catalog, request.namespace, request.name))
+        view = self._views_repo.get(ViewId.from_names(request.catalog, request.namespace, request.name))
         if view is None:
             raise NotFoundError(
                 f"view {request.name} not found in namespace {list(request.namespace)} of catalog {request.catalog}"

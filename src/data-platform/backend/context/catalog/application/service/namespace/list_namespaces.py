@@ -25,10 +25,10 @@ class ListNamespacesService(ListNamespacesUseCase):
     def execute(self, request: ListNamespacesUseCaseInput) -> ListNamespacesUseCaseOutput:
         """Return the direct children of the parent; the parent follows the namespace part rules."""
         if request.parent:
-            parent = NamespaceId.of(request.catalog, request.parent)
+            parent = NamespaceId.from_names(request.catalog, request.parent)
             catalog_id, parts = CatalogId.of(parent.catalog), parent.parts
         else:
-            catalog_id, parts = CatalogId.of(request.catalog), ()
+            catalog_id, parts = CatalogId.from_names(request.catalog), ()
         found = self._namespaces_repo.list_in(catalog_id, parts)
         return ListNamespacesUseCaseOutput(
             items=tuple(

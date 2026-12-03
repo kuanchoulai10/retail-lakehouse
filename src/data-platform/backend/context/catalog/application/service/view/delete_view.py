@@ -24,5 +24,5 @@ class DeleteViewService(DeleteViewUseCase):
 
     def execute(self, request: DeleteViewUseCaseInput) -> DeleteViewUseCaseOutput:
         """Drop the view; the repo raises NotFoundError for an unknown one."""
-        self._views_repo.delete(ViewId.of(request.catalog, request.namespace, request.name))
+        self._views_repo.delete(ViewId.from_names(request.catalog, request.namespace, request.name))
         return DeleteViewUseCaseOutput()

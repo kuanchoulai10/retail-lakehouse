@@ -41,7 +41,7 @@ class ListTableSchemaVersionsService(ListTableSchemaVersionsUseCase):
 
     def execute(self, request: ListTableSchemaVersionsUseCaseInput) -> ListTableSchemaVersionsUseCaseOutput:
         """Return the versions newest id first, or raise NotFoundError for an unknown table."""
-        table = load_table(self._tables_repo, TableId.of(request.catalog, request.namespace, request.name))
+        table = load_table(self._tables_repo, TableId.from_names(request.catalog, request.namespace, request.name))
         return ListTableSchemaVersionsUseCaseOutput(
             current_schema_id=table.current_schema_id,
             items=tuple(_version(table, schema) for schema in reversed(table.schemas)),

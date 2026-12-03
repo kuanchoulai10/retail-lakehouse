@@ -37,7 +37,7 @@ class ResetTablePropertiesService(ResetTablePropertiesUseCase):
         A key that is not resettable refuses the whole reset (ValidationError); a reset with
         nothing to change commits nothing; a changed table is a ConflictError asking to reload.
         """
-        table_id = TableId.of(request.catalog, request.namespace, request.name)
+        table_id = TableId.from_names(request.catalog, request.namespace, request.name)
         if not request.expected_uuid.strip():
             raise ValidationError("expected_uuid must be the uuid of the table as it was loaded")
         if not request.keys:

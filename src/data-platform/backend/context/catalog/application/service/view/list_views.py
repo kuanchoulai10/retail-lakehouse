@@ -24,7 +24,7 @@ class ListViewsService(ListViewsUseCase):
 
     def execute(self, request: ListViewsUseCaseInput) -> ListViewsUseCaseOutput:
         """Validate the namespace and return its views' identities."""
-        found = self._views_repo.list_in(NamespaceId.of(request.catalog, request.namespace))
+        found = self._views_repo.list_in(NamespaceId.from_names(request.catalog, request.namespace))
         return ListViewsUseCaseOutput(
             items=tuple(
                 ListViewsUseCaseOutput.View(catalog=v.catalog, namespace=tuple(v.namespace), name=v.name) for v in found

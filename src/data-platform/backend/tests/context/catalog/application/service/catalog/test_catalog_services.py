@@ -359,7 +359,7 @@ def test_list_catalogs_returns_every_catalog(catalogs_repo):
         lambda repo: UpdateCatalogService(repo).execute(_update_input(entity_version=1, name="a\x1fb")),
     ],
 )
-def test_catalog_name_with_the_unit_separator_is_a_validation_error(catalogs_repo, execute):
+def test_catalog_name_with_the_unit_separator_is_refused(catalogs_repo, execute):
     """Get, update and delete refuse a catalog name holding U+001F, the catalog id's own refusal."""
     with pytest.raises(InvariantViolation, match="catalog name must not contain the unit separator"):
         execute(catalogs_repo)
