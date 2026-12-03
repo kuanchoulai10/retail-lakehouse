@@ -6,9 +6,6 @@ from context.catalog.application.service.namespace.create_namespace import Creat
 from context.catalog.application.service.namespace.delete_namespace import DeleteNamespaceService
 from context.catalog.application.service.namespace.get_namespace import GetNamespaceService
 from context.catalog.application.service.namespace.list_namespaces import ListNamespacesService
-from context.catalog.application.service.namespace.namespace_id_from_parts import (
-    namespace_id_from_parts,
-)
 from context.catalog.application.service.namespace.update_namespace_properties import (
     UpdateNamespacePropertiesService,
 )
@@ -19,5 +16,4 @@ __all__ = [
     "GetNamespaceService",
     "ListNamespacesService",
     "UpdateNamespacePropertiesService",
-    "namespace_id_from_parts",
 ]

@@ -9,11 +9,7 @@ from context.catalog.application.port.inbound.namespace import (
     ListNamespacesUseCaseInput,
     ListNamespacesUseCaseOutput,
 )
-from context.catalog.application.port.outbound.namespace import CatalogId
-from context.catalog.application.service.catalog import catalog_id_from_name
-from context.catalog.application.service.namespace.namespace_id_from_parts import (
-    namespace_id_from_parts,
-)
+from context.catalog.application.port.outbound.namespace import CatalogId, NamespaceId
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.namespace import NamespacesRepo
@@ -29,10 +25,10 @@ class ListNamespacesService(ListNamespacesUseCase):
     def execute(self, request: ListNamespacesUseCaseInput) -> ListNamespacesUseCaseOutput:
         """Return the direct children of the parent; the parent follows the namespace part rules."""
         if request.parent:
-            parent = namespace_id_from_parts(request.catalog, request.parent)
+            parent = NamespaceId.of(request.catalog, request.parent)
             catalog_id, parts = CatalogId.of(parent.catalog), parent.parts
         else:
-            catalog_id, parts = catalog_id_from_name(request.catalog), ()
+            catalog_id, parts = CatalogId.of(request.catalog), ()
         found = self._namespaces_repo.list_in(catalog_id, parts)
         return ListNamespacesUseCaseOutput(
             items=tuple(

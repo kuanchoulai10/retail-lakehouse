@@ -159,3 +159,12 @@ def test_update_namespace_properties_defaults_to_no_changes():
     assert stub.requests == [
         UpdateNamespacePropertiesUseCaseInput(catalog="sales", namespace=("raw",), updates={}, removals=())
     ]
+
+
+def test_blank_namespace_part_answers_422_with_the_reason():
+    """A blank namespace part in the path answers 422 with the id rule's text, through the real use case."""
+    client = build_client(get_namespace=GetNamespaceService(InMemoryNamespacesRepo()))
+
+    response = client.get(f"{BASE}/%20")
+
+    assert (response.status_code, response.json()) == (422, {"detail": "namespace parts must not be blank"})

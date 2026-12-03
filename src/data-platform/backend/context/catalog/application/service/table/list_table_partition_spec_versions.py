@@ -10,8 +10,8 @@ from context.catalog.application.port.inbound.table import (
     ListTablePartitionSpecVersionsUseCaseInput,
     ListTablePartitionSpecVersionsUseCaseOutput,
 )
+from context.catalog.application.port.outbound.table import TableId
 from context.catalog.application.service.table.load_table import load_table
-from context.catalog.application.service.table.table_id_from_parts import table_id_from_parts
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -47,7 +47,7 @@ class ListTablePartitionSpecVersionsService(ListTablePartitionSpecVersionsUseCas
 
         The column paths are walked once for the table, not once per spec.
         """
-        table = load_table(self._tables_repo, table_id_from_parts(request.catalog, request.namespace, request.name))
+        table = load_table(self._tables_repo, TableId.of(request.catalog, request.namespace, request.name))
         column_paths = table.column_paths()
         return ListTablePartitionSpecVersionsUseCaseOutput(
             default_spec_id=table.default_spec_id,

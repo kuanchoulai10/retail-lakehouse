@@ -10,10 +10,7 @@ from context.catalog.application.port.inbound.generic_table import (
     CreateGenericTableUseCaseInput,
     CreateGenericTableUseCaseOutput,
 )
-from context.catalog.application.port.outbound.generic_table import GenericTable
-from context.catalog.application.service.generic_table.generic_table_id_from_parts import (
-    generic_table_id_from_parts,
-)
+from context.catalog.application.port.outbound.generic_table import GenericTable, GenericTableId
 from context.catalog.application.service.generic_table.generic_table_output_fields import (
     generic_table_output_fields,
 )
@@ -35,7 +32,7 @@ class CreateGenericTableService(CreateGenericTableUseCase):
 
     def execute(self, request: CreateGenericTableUseCaseInput) -> CreateGenericTableUseCaseOutput:
         """Validate the form, create the generic table and return it as the catalog saved it."""
-        table_id = generic_table_id_from_parts(request.catalog, request.namespace, request.name)
+        table_id = GenericTableId.of(request.catalog, request.namespace, request.name)
         if not request.format.strip():
             raise ValidationError("a generic table needs a format")
         table = GenericTable(

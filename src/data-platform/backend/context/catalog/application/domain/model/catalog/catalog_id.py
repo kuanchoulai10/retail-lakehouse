@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from base import EntityId
-from context.catalog.application.domain.model.shared import reject_unit_separator
+from context.catalog.application.domain.model.shared import reject_blank, reject_unit_separator
 
 
 class CatalogId(EntityId):
@@ -11,7 +11,12 @@ class CatalogId(EntityId):
 
     @classmethod
     def of(cls, name: str) -> CatalogId:
-        """Return the id of the catalog called ``name``; ValueError when it holds U+001F."""
+        """Return the id of the catalog called ``name``.
+
+        Raise InvariantViolation when the name is blank or holds U+001F, which joins a catalog to
+        its namespace parts in a child's id; such a name would reroute child operations to another catalog.
+        """
+        reject_blank("catalog name", name)
         reject_unit_separator("catalog name", name)
         return cls(name)
 

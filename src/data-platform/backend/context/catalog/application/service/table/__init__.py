@@ -30,7 +30,6 @@ from context.catalog.application.service.table.rename_table import RenameTableSe
 from context.catalog.application.service.table.reset_table_properties import (
     ResetTablePropertiesService,
 )
-from context.catalog.application.service.table.table_id_from_parts import table_id_from_parts
 from context.catalog.application.service.table.table_output_fields import table_output_fields
 from context.catalog.application.service.table.table_property_output_fields import (
     table_property_output_fields,
@@ -55,7 +54,6 @@ __all__ = [
     "load_table",
     "load_table_and_catalog",
     "partition_spec_from_request",
-    "table_id_from_parts",
     "table_output_fields",
     "table_property_output_fields",
 ]

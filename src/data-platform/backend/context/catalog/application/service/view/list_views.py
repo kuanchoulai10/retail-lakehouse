@@ -9,7 +9,7 @@ from context.catalog.application.port.inbound.view import (
     ListViewsUseCaseInput,
     ListViewsUseCaseOutput,
 )
-from context.catalog.application.service.namespace import namespace_id_from_parts
+from context.catalog.application.port.outbound.view import NamespaceId
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.view import ViewsRepo
@@ -24,7 +24,7 @@ class ListViewsService(ListViewsUseCase):
 
     def execute(self, request: ListViewsUseCaseInput) -> ListViewsUseCaseOutput:
         """Validate the namespace and return its views' identities."""
-        found = self._views_repo.list_in(namespace_id_from_parts(request.catalog, request.namespace))
+        found = self._views_repo.list_in(NamespaceId.of(request.catalog, request.namespace))
         return ListViewsUseCaseOutput(
             items=tuple(
                 ListViewsUseCaseOutput.View(catalog=v.catalog, namespace=tuple(v.namespace), name=v.name) for v in found

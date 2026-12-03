@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from base import EntityId
-from context.catalog.application.domain.model.shared import reject_unit_separator
+from context.catalog.application.domain.model.shared import (
+    reject_blank,
+    reject_invalid_namespace_path,
+    reject_unit_separator,
+)
 
 _SEPARATOR = "\x1f"
 
@@ -16,9 +20,13 @@ class TableId(EntityId):
 
     @classmethod
     def of(cls, catalog: str, namespace: tuple[str, ...], name: str) -> TableId:
-        """Return the id of the table ``name`` in the namespace ``namespace`` of ``catalog``."""
-        reject_unit_separator("catalog name", catalog)
-        reject_unit_separator("namespace parts", *namespace)
+        """Return the id of the table ``name`` in the namespace ``namespace`` of ``catalog``.
+
+        Raise InvariantViolation when the namespace breaks ``reject_invalid_namespace_path``, then
+        when the name is blank or holds U+001F, which joins the parts in a path.
+        """
+        reject_invalid_namespace_path(catalog, namespace)
+        reject_blank("table name", name)
         reject_unit_separator("table name", name)
         return cls(_SEPARATOR.join((catalog, *namespace, name)))
 

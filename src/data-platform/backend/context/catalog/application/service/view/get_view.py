@@ -10,7 +10,7 @@ from context.catalog.application.port.inbound.view import (
     GetViewUseCaseInput,
     GetViewUseCaseOutput,
 )
-from context.catalog.application.service.view.view_id_from_parts import view_id_from_parts
+from context.catalog.application.port.outbound.view import ViewId
 from context.catalog.application.service.view.view_output_fields import view_output_fields
 
 if TYPE_CHECKING:
@@ -26,7 +26,7 @@ class GetViewService(GetViewUseCase):
 
     def execute(self, request: GetViewUseCaseInput) -> GetViewUseCaseOutput:
         """Return the view or raise NotFoundError."""
-        view = self._views_repo.get(view_id_from_parts(request.catalog, request.namespace, request.name))
+        view = self._views_repo.get(ViewId.of(request.catalog, request.namespace, request.name))
         if view is None:
             raise NotFoundError(
                 f"view {request.name} not found in namespace {list(request.namespace)} of catalog {request.catalog}"

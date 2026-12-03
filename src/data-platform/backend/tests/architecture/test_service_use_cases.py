@@ -30,20 +30,15 @@ if TYPE_CHECKING:
 PENDING_STRAY: dict[str, frozenset[str]] = {
     "catalog": frozenset(
         {
-            "catalog/catalog_id_from_name.py",
             "catalog/catalog_output_fields.py",
             "catalog/connection_config_from_request.py",
             "catalog/storage_config_from_request.py",
-            "generic_table/generic_table_id_from_parts.py",
             "generic_table/generic_table_output_fields.py",
-            "namespace/namespace_id_from_parts.py",
             "table/load_table.py",
             "table/load_table_and_catalog.py",
             "table/partition_spec_from_request.py",
-            "table/table_id_from_parts.py",
             "table/table_output_fields.py",
             "table/table_property_output_fields.py",
-            "view/view_id_from_parts.py",
             "view/view_output_fields.py",
         }
     ),

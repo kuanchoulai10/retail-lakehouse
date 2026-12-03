@@ -9,8 +9,8 @@ from context.catalog.application.port.inbound.table import (
     ListTablePropertiesUseCaseInput,
     ListTablePropertiesUseCaseOutput,
 )
+from context.catalog.application.port.outbound.table import TableId
 from context.catalog.application.service.table.load_table_and_catalog import load_table_and_catalog
-from context.catalog.application.service.table.table_id_from_parts import table_id_from_parts
 from context.catalog.application.service.table.table_property_output_fields import (
     table_property_output_fields,
 )
@@ -30,7 +30,7 @@ class ListTablePropertiesService(ListTablePropertiesUseCase):
 
     def execute(self, request: ListTablePropertiesUseCaseInput) -> ListTablePropertiesUseCaseOutput:
         """Return the resolved properties, or raise NotFoundError for an unknown table or catalog."""
-        table_id = table_id_from_parts(request.catalog, request.namespace, request.name)
+        table_id = TableId.of(request.catalog, request.namespace, request.name)
         table, catalog = load_table_and_catalog(self._tables_repo, self._catalogs_repo, table_id)
         fields = table_property_output_fields(table, catalog)
         return ListTablePropertiesUseCaseOutput(

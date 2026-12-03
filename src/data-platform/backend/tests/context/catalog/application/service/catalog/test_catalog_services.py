@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from base import InvariantViolation
 from context.catalog.application.exceptions import (
     CatalogUnavailableError,
     ConflictError,
@@ -172,6 +173,20 @@ def test_create_internal_catalog_has_no_connection(catalogs_repo, content_grant_
     [
         ({"name": "  "}, "catalog name must not be blank"),
         ({"name": "a\x1fb"}, "catalog name must not contain the unit separator U+001F"),
+    ],
+)
+def test_create_catalog_rejects_an_invalid_name(catalogs_repo, content_grant_gateway, overrides, message):
+    """A name the catalog id refuses is a domain refusal with a one-line message, and creates nothing."""
+    with pytest.raises(InvariantViolation) as raised:
+        CreateCatalogService(catalogs_repo, content_grant_gateway).execute(_create_input(**overrides))
+
+    assert str(raised.value) == message
+    assert catalogs_repo.items == {}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
         ({"default_base_location": ""}, "default base location must not be blank"),
         ({"type": "FEDERATED"}, "catalog type must be one of INTERNAL, EXTERNAL, not 'FEDERATED'"),
         ({"storage_config": {"allowed_locations": []}}, "storage_config.storage_type: Field required"),
@@ -345,8 +360,8 @@ def test_list_catalogs_returns_every_catalog(catalogs_repo):
     ],
 )
 def test_catalog_name_with_the_unit_separator_is_a_validation_error(catalogs_repo, execute):
-    """Get, update and delete refuse a catalog name holding U+001F instead of failing inside the domain."""
-    with pytest.raises(ValidationError, match="catalog name must not contain the unit separator"):
+    """Get, update and delete refuse a catalog name holding U+001F, the catalog id's own refusal."""
+    with pytest.raises(InvariantViolation, match="catalog name must not contain the unit separator"):
         execute(catalogs_repo)
 
 

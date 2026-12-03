@@ -15,8 +15,8 @@ from context.catalog.application.port.inbound.table import (
     ResetTablePropertiesUseCaseInput,
     ResetTablePropertiesUseCaseOutput,
 )
+from context.catalog.application.port.outbound.table import TableId
 from context.catalog.application.service.table.load_table_and_catalog import load_table_and_catalog
-from context.catalog.application.service.table.table_id_from_parts import table_id_from_parts
 from context.catalog.application.service.table.table_property_output_fields import (
     table_property_output_fields,
 )
@@ -40,7 +40,7 @@ class ResetTablePropertiesService(ResetTablePropertiesUseCase):
         A key that is not resettable refuses the whole reset (ValidationError); a reset with
         nothing to change commits nothing; a changed table is a ConflictError asking to reload.
         """
-        table_id = table_id_from_parts(request.catalog, request.namespace, request.name)
+        table_id = TableId.of(request.catalog, request.namespace, request.name)
         if not request.expected_uuid.strip():
             raise ValidationError("expected_uuid must be the uuid of the table as it was loaded")
         if not request.keys:

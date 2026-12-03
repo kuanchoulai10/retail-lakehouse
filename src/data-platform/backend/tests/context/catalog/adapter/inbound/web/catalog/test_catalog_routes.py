@@ -24,7 +24,7 @@ from context.catalog.application.port.inbound.catalog import (
     UpdateCatalogUseCaseInput,
     UpdateCatalogUseCaseOutput,
 )
-from context.catalog.application.service.catalog import CreateCatalogService
+from context.catalog.application.service.catalog import CreateCatalogService, GetCatalogService
 from tests.context.catalog.adapter.inbound.web.web_test_support import (
     NOW,
     StubUseCase,
@@ -391,3 +391,28 @@ def test_authentication_request_repr_leaves_out_the_secrets():
 
     assert "oauth-s3cr3t" not in repr(request)
     assert "bearer-t0ken" not in repr(request)
+
+
+def test_blank_catalog_name_answers_422_with_the_reason():
+    """A blank catalog name in the path answers 422 with the id rule's text, through the real use case."""
+    client = build_client(get_catalog=GetCatalogService(InMemoryCatalogsRepo()))
+
+    response = client.get("/v1/catalogs/%20")
+
+    assert (response.status_code, response.json()) == (422, {"detail": "catalog name must not be blank"})
+
+
+def test_storage_user_arn_answers_422_naming_the_field():
+    """A form that sets the user ARN answers 422 naming it under storage_config, through the real use case.
+
+    The request model refuses it before the use case does; the use case's own text is pinned in
+    ``test_catalog_services.py``.
+    """
+    body = {**CREATE_BODY, "storage_config": {"storage_type": "S3", "user_arn": "arn:aws:iam::1:user/x"}}
+
+    response = _real_create_client().post("/v1/catalogs", json=body)
+
+    assert response.status_code == 422
+    assert [(error["loc"], error["msg"]) for error in response.json()["detail"]] == [
+        (["body", "storage_config", "user_arn"], "Extra inputs are not permitted")
+    ]

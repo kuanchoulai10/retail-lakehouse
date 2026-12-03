@@ -9,9 +9,7 @@ from context.catalog.application.port.inbound.namespace import (
     DeleteNamespaceUseCaseInput,
     DeleteNamespaceUseCaseOutput,
 )
-from context.catalog.application.service.namespace.namespace_id_from_parts import (
-    namespace_id_from_parts,
-)
+from context.catalog.application.port.outbound.namespace import NamespaceId
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.namespace import NamespacesRepo
@@ -26,5 +24,5 @@ class DeleteNamespaceService(DeleteNamespaceUseCase):
 
     def execute(self, request: DeleteNamespaceUseCaseInput) -> DeleteNamespaceUseCaseOutput:
         """Delete the namespace; the repo raises NotFoundError or ConflictError."""
-        self._namespaces_repo.delete(namespace_id_from_parts(request.catalog, request.namespace))
+        self._namespaces_repo.delete(NamespaceId.of(request.catalog, request.namespace))
         return DeleteNamespaceUseCaseOutput()

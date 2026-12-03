@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from base import InvariantViolation
 from context.catalog.application.exceptions import ConflictError, NotFoundError, ValidationError
 from context.catalog.application.port.inbound.namespace import (
     CreateNamespaceUseCaseInput,
@@ -21,7 +22,6 @@ from context.catalog.application.service.namespace import (
     GetNamespaceService,
     ListNamespacesService,
     UpdateNamespacePropertiesService,
-    namespace_id_from_parts,
 )
 
 if TYPE_CHECKING:
@@ -42,33 +42,9 @@ def test_create_namespace_with_properties(namespaces_repo: InMemoryNamespacesRep
     assert namespaces_repo.items["sales\x1fraw"] == {"owner": "data-eng"}
 
 
-@pytest.mark.parametrize("parts", [(), ("",), ("a", " ")])
-def test_namespace_id_from_parts_rejects_empty_or_blank_parts(parts: tuple[str, ...]):
-    """A namespace needs at least one part and none may be blank."""
-    with pytest.raises(ValidationError):
-        namespace_id_from_parts("sales", parts)
-
-
-def test_namespace_id_from_parts_rejects_a_part_with_the_unit_separator():
-    """U+001F joins the parts in a path, so it cannot be inside one."""
-    with pytest.raises(ValidationError, match="U\\+001F"):
-        namespace_id_from_parts("sales", ("a\x1fb",))
-
-
-def test_namespace_id_from_parts_rejects_a_blank_catalog():
-    """A blank catalog name is refused."""
-    with pytest.raises(ValidationError):
-        namespace_id_from_parts(" ", ("a",))
-
-
-def test_namespace_id_from_parts_keeps_dots_and_spaces():
-    """Dots and spaces are ordinary characters of a part."""
-    assert namespace_id_from_parts("sales", ("a.b", "c d")).parts == ("a.b", "c d")
-
-
 def test_create_namespace_with_invalid_parts_saves_nothing(namespaces_repo: InMemoryNamespacesRepo):
     """A refused form never reaches the repo."""
-    with pytest.raises(ValidationError):
+    with pytest.raises(InvariantViolation):
         _create(namespaces_repo, ())
 
     assert namespaces_repo.items == {}
@@ -178,12 +154,6 @@ def test_update_unknown_namespace_is_not_found(namespaces_repo: InMemoryNamespac
         )
 
 
-def test_namespace_id_from_parts_rejects_a_catalog_with_the_unit_separator():
-    """A catalog holding U+001F would reroute to another catalog, so it is a validation error."""
-    with pytest.raises(ValidationError, match="catalog name must not contain the unit separator"):
-        namespace_id_from_parts("a\x1fb", ("c",))
-
-
 @pytest.mark.parametrize(
     ("catalog", "parent", "message"),
     [
@@ -197,5 +167,5 @@ def test_list_namespaces_validates_the_parent_like_any_namespace(
     namespaces_repo: InMemoryNamespacesRepo, catalog: str, parent: tuple[str, ...], message: str
 ):
     """The parent follows the namespace part rules; an empty parent is the catalog's top level."""
-    with pytest.raises(ValidationError, match=message):
+    with pytest.raises(InvariantViolation, match=message):
         ListNamespacesService(namespaces_repo).execute(ListNamespacesUseCaseInput(catalog=catalog, parent=parent))

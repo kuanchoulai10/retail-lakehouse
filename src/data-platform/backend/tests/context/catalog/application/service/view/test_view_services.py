@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from base import InvariantViolation
 from context.catalog.application.exceptions import ConflictError, NotFoundError, ValidationError
 from context.catalog.application.port.inbound.view import (
     CreateViewUseCaseInput,
@@ -21,7 +22,6 @@ from context.catalog.application.service.view import (
     DeleteViewService,
     GetViewService,
     ListViewsService,
-    view_id_from_parts,
 )
 
 if TYPE_CHECKING:
@@ -61,7 +61,7 @@ def test_create_refuses_blank_sql_dialect_and_name(views_repo: InMemoryViewsRepo
         _create(views_repo, _form(query=" "))
     with pytest.raises(ValidationError, match="dialect"):
         _create(views_repo, _form(dialect=""))
-    with pytest.raises(ValidationError, match="name"):
+    with pytest.raises(InvariantViolation, match="name"):
         _create(views_repo, _form(name=" "))
     assert views_repo.items == {}
 
@@ -109,13 +109,3 @@ def test_delete_removes_the_view_and_unknown_is_not_found(views_repo: InMemoryVi
     assert views_repo.items == {}
     with pytest.raises(NotFoundError):
         service.execute(DeleteViewUseCaseInput(catalog="sales", namespace=("retail", "a.b"), name="top_orders"))
-
-
-@pytest.mark.parametrize(
-    ("catalog", "namespace", "name"),
-    [("a\x1fb", ("c",), "t"), ("sales", ("a\x1fb",), "t"), ("sales", ("a",), "t\x1fu")],
-)
-def test_view_id_from_parts_refuses_the_unit_separator_anywhere(catalog: str, namespace: tuple[str, ...], name: str):
-    """U+001F in the catalog, a part or the name is a validation error, never another object's id."""
-    with pytest.raises(ValidationError, match="must not contain the unit separator U\\+001F"):
-        view_id_from_parts(catalog, namespace, name)

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from base import InvariantViolation
 from context.catalog.application.exceptions import ConflictError, NotFoundError, ValidationError
 from context.catalog.application.port.inbound.generic_table import (
     CreateGenericTableUseCaseInput,
@@ -20,7 +21,6 @@ from context.catalog.application.service.generic_table import (
     DeleteGenericTableService,
     GetGenericTableService,
     ListGenericTablesService,
-    generic_table_id_from_parts,
 )
 
 if TYPE_CHECKING:
@@ -73,7 +73,7 @@ def test_create_refuses_a_blank_format_and_a_blank_name(generic_tables_repo: InM
 
     with pytest.raises(ValidationError, match="format"):
         service.execute(_form(format=" "))
-    with pytest.raises(ValidationError, match="name"):
+    with pytest.raises(InvariantViolation, match="name"):
         service.execute(_form(name=" "))
     assert generic_tables_repo.items == {}
 
@@ -122,15 +122,3 @@ def test_delete_removes_the_generic_table_and_unknown_is_not_found(generic_table
     assert generic_tables_repo.items == {}
     with pytest.raises(NotFoundError):
         service.execute(DeleteGenericTableUseCaseInput(catalog="sales", namespace=("retail",), name="events"))
-
-
-@pytest.mark.parametrize(
-    ("catalog", "namespace", "name"),
-    [("a\x1fb", ("c",), "t"), ("sales", ("a\x1fb",), "t"), ("sales", ("a",), "t\x1fu")],
-)
-def test_generic_table_id_from_parts_refuses_the_unit_separator_anywhere(
-    catalog: str, namespace: tuple[str, ...], name: str
-):
-    """U+001F in the catalog, a part or the name is a validation error, never another object's id."""
-    with pytest.raises(ValidationError, match="must not contain the unit separator U\\+001F"):
-        generic_table_id_from_parts(catalog, namespace, name)

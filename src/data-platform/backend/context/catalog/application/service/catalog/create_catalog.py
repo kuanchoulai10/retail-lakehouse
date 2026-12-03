@@ -21,10 +21,8 @@ from context.catalog.application.port.inbound.catalog import (
     CreateCatalogUseCaseOutput,
 )
 from context.catalog.application.port.outbound.catalog import (
+    CatalogId,
     CreateCatalogContentGrantGatewayInput,
-)
-from context.catalog.application.service.catalog.catalog_id_from_name import (
-    catalog_id_from_name,
 )
 from context.catalog.application.service.catalog.catalog_output_fields import (
     catalog_output_fields,
@@ -66,7 +64,7 @@ class CreateCatalogService(CreateCatalogUseCase):
 
     def execute(self, request: CreateCatalogUseCaseInput) -> CreateCatalogUseCaseOutput:
         """Validate the form, save the catalog and grant its content privilege."""
-        catalog_id = catalog_id_from_name(request.name.strip())
+        catalog_id = CatalogId.of(request.name.strip())
         default_base_location = request.default_base_location.strip()
         if not default_base_location:
             raise ValidationError("default base location must not be blank")

@@ -19,7 +19,9 @@ from context.catalog.application.port.inbound.view import (
     ListViewsUseCaseInput,
     ListViewsUseCaseOutput,
 )
+from context.catalog.application.service.view import GetViewService
 from tests.context.catalog.adapter.inbound.web.web_test_support import StubUseCase, build_client
+from tests.context.catalog.fakes.in_memory_views_repo import InMemoryViewsRepo
 
 BASE = "/v1/catalogs/sales/namespaces/retail/views"
 
@@ -147,3 +149,12 @@ def test_delete_view_and_generic_table_return_204():
     assert table_stub.requests == [
         DeleteGenericTableUseCaseInput(catalog="sales", namespace=("retail",), name="events")
     ]
+
+
+def test_blank_view_name_answers_422_with_the_reason():
+    """A blank view name in the path answers 422 with the id rule's text, through the real use case."""
+    client = build_client(get_view=GetViewService(InMemoryViewsRepo()))
+
+    response = client.get(f"{BASE}/%20")
+
+    assert (response.status_code, response.json()) == (422, {"detail": "view name must not be blank"})

@@ -10,9 +10,7 @@ from context.catalog.application.port.inbound.generic_table import (
     GetGenericTableUseCaseInput,
     GetGenericTableUseCaseOutput,
 )
-from context.catalog.application.service.generic_table.generic_table_id_from_parts import (
-    generic_table_id_from_parts,
-)
+from context.catalog.application.port.outbound.generic_table import GenericTableId
 from context.catalog.application.service.generic_table.generic_table_output_fields import (
     generic_table_output_fields,
 )
@@ -30,9 +28,7 @@ class GetGenericTableService(GetGenericTableUseCase):
 
     def execute(self, request: GetGenericTableUseCaseInput) -> GetGenericTableUseCaseOutput:
         """Return the generic table or raise NotFoundError."""
-        table = self._generic_tables_repo.get(
-            generic_table_id_from_parts(request.catalog, request.namespace, request.name)
-        )
+        table = self._generic_tables_repo.get(GenericTableId.of(request.catalog, request.namespace, request.name))
         if table is None:
             namespace = list(request.namespace)
             raise NotFoundError(

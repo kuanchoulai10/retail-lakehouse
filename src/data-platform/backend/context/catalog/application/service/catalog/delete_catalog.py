@@ -10,9 +10,7 @@ from context.catalog.application.port.inbound.catalog import (
     DeleteCatalogUseCaseInput,
     DeleteCatalogUseCaseOutput,
 )
-from context.catalog.application.service.catalog.catalog_id_from_name import (
-    catalog_id_from_name,
-)
+from context.catalog.application.port.outbound.catalog import CatalogId
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.catalog import CatalogsRepo
@@ -27,7 +25,7 @@ class DeleteCatalogService(DeleteCatalogUseCase):
 
     def execute(self, request: DeleteCatalogUseCaseInput) -> DeleteCatalogUseCaseOutput:
         """Delete the catalog or raise NotFoundError."""
-        catalog_id = catalog_id_from_name(request.name)
+        catalog_id = CatalogId.of(request.name)
         if self._catalogs_repo.get(catalog_id) is None:
             raise NotFoundError(f"catalog {request.name} not found")
         self._catalogs_repo.delete(catalog_id)

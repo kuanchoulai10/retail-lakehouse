@@ -11,8 +11,7 @@ from context.catalog.application.port.inbound.view import (
     CreateViewUseCaseInput,
     CreateViewUseCaseOutput,
 )
-from context.catalog.application.port.outbound.view import View
-from context.catalog.application.service.view.view_id_from_parts import view_id_from_parts
+from context.catalog.application.port.outbound.view import View, ViewId
 from context.catalog.application.service.view.view_output_fields import view_output_fields
 
 if TYPE_CHECKING:
@@ -37,7 +36,7 @@ class CreateViewService(CreateViewUseCase):
 
     def execute(self, request: CreateViewUseCaseInput) -> CreateViewUseCaseOutput:
         """Validate the form, create the view with one version and return it as the catalog saved it."""
-        view_id = view_id_from_parts(request.catalog, request.namespace, request.name)
+        view_id = ViewId.of(request.catalog, request.namespace, request.name)
         if not request.query.strip():
             raise ValidationError("a view needs a query")
         if not request.dialect.strip():

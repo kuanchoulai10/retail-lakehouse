@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from base import EntityId
-from context.catalog.application.domain.model.shared import reject_unit_separator
+from context.catalog.application.domain.model.shared import reject_invalid_namespace_path
 
 _SEPARATOR = "\x1f"
 
@@ -16,9 +16,12 @@ class NamespaceId(EntityId):
 
     @classmethod
     def of(cls, catalog: str, parts: tuple[str, ...]) -> NamespaceId:
-        """Return the id of the namespace made of ``parts`` in ``catalog``; ValueError on a U+001F inside one."""
-        reject_unit_separator("catalog name", catalog)
-        reject_unit_separator("namespace parts", *parts)
+        """Return the id of the namespace made of ``parts`` in ``catalog``.
+
+        Raise InvariantViolation for a blank catalog, no parts, a blank part, or a U+001F inside
+        the catalog or a part (``reject_invalid_namespace_path``).
+        """
+        reject_invalid_namespace_path(catalog, parts)
         return cls(_SEPARATOR.join((catalog, *parts)))
 
     @property

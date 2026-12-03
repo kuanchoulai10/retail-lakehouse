@@ -11,8 +11,8 @@ from context.catalog.application.port.inbound.table import (
     GetTablePartitionSpecComparisonUseCaseInput,
     GetTablePartitionSpecComparisonUseCaseOutput,
 )
+from context.catalog.application.port.outbound.table import TableId
 from context.catalog.application.service.table.load_table import load_table
-from context.catalog.application.service.table.table_id_from_parts import table_id_from_parts
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.table import PartitionSpec, Table, TablesRepo
@@ -39,7 +39,7 @@ class GetTablePartitionSpecComparisonService(GetTablePartitionSpecComparisonUseC
 
         Raises NotFoundError for an unknown table, spec or base. The first version has no base.
         """
-        table = load_table(self._tables_repo, table_id_from_parts(request.catalog, request.namespace, request.name))
+        table = load_table(self._tables_repo, TableId.of(request.catalog, request.namespace, request.name))
         spec = _spec(table, request.spec_id)
         base = table.previous_partition_spec(spec.spec_id)
         if request.base_spec_id is not None:

@@ -10,9 +10,7 @@ from context.catalog.application.port.inbound.namespace import (
     UpdateNamespacePropertiesUseCaseInput,
     UpdateNamespacePropertiesUseCaseOutput,
 )
-from context.catalog.application.service.namespace.namespace_id_from_parts import (
-    namespace_id_from_parts,
-)
+from context.catalog.application.port.outbound.namespace import NamespaceId
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.namespace import NamespacesRepo
@@ -27,7 +25,7 @@ class UpdateNamespacePropertiesService(UpdateNamespacePropertiesUseCase):
 
     def execute(self, request: UpdateNamespacePropertiesUseCaseInput) -> UpdateNamespacePropertiesUseCaseOutput:
         """Refuse a key that is both set and removed, then apply the change."""
-        namespace_id = namespace_id_from_parts(request.catalog, request.namespace)
+        namespace_id = NamespaceId.of(request.catalog, request.namespace)
         both = sorted(set(request.updates) & set(request.removals))
         if both:
             raise ValidationError(f"properties cannot be both updated and removed: {', '.join(both)}")

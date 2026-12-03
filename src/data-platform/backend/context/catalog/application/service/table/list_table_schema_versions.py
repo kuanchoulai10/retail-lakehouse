@@ -10,8 +10,8 @@ from context.catalog.application.port.inbound.table import (
     ListTableSchemaVersionsUseCaseInput,
     ListTableSchemaVersionsUseCaseOutput,
 )
+from context.catalog.application.port.outbound.table import TableId
 from context.catalog.application.service.table.load_table import load_table
-from context.catalog.application.service.table.table_id_from_parts import table_id_from_parts
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.table import Schema, Table, TablesRepo
@@ -41,7 +41,7 @@ class ListTableSchemaVersionsService(ListTableSchemaVersionsUseCase):
 
     def execute(self, request: ListTableSchemaVersionsUseCaseInput) -> ListTableSchemaVersionsUseCaseOutput:
         """Return the versions newest id first, or raise NotFoundError for an unknown table."""
-        table = load_table(self._tables_repo, table_id_from_parts(request.catalog, request.namespace, request.name))
+        table = load_table(self._tables_repo, TableId.of(request.catalog, request.namespace, request.name))
         return ListTableSchemaVersionsUseCaseOutput(
             current_schema_id=table.current_schema_id,
             items=tuple(_version(table, schema) for schema in reversed(table.schemas)),

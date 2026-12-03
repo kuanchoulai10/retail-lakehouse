@@ -10,9 +10,7 @@ from context.catalog.application.port.inbound.namespace import (
     GetNamespaceUseCaseInput,
     GetNamespaceUseCaseOutput,
 )
-from context.catalog.application.service.namespace.namespace_id_from_parts import (
-    namespace_id_from_parts,
-)
+from context.catalog.application.port.outbound.namespace import NamespaceId
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.namespace import NamespacesRepo
@@ -27,7 +25,7 @@ class GetNamespaceService(GetNamespaceUseCase):
 
     def execute(self, request: GetNamespaceUseCaseInput) -> GetNamespaceUseCaseOutput:
         """Return the namespace or raise NotFoundError."""
-        namespace = self._namespaces_repo.get(namespace_id_from_parts(request.catalog, request.namespace))
+        namespace = self._namespaces_repo.get(NamespaceId.of(request.catalog, request.namespace))
         if namespace is None:
             raise NotFoundError(f"namespace {list(request.namespace)} not found in catalog {request.catalog}")
         return GetNamespaceUseCaseOutput(

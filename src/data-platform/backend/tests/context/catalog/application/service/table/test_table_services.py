@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from base import InvariantViolation
 from context.catalog.application.exceptions import ConflictError, NotFoundError, ValidationError
 from context.catalog.application.port.inbound.table import (
     CreateTableUseCaseInput,
@@ -32,7 +33,6 @@ from context.catalog.application.service.table import (
     ListTablesService,
     RenameTableService,
     UpdateTablePropertiesService,
-    table_id_from_parts,
 )
 
 if TYPE_CHECKING:
@@ -250,7 +250,7 @@ def test_rename_table_validates_the_target(tables_repo: InMemoryTablesRepo):
     """A blank target name is refused."""
     _create(tables_repo)
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(InvariantViolation):
         RenameTableService(tables_repo).execute(
             RenameTableUseCaseInput(
                 catalog="sales", namespace=("retail",), name="orders", target_namespace=("retail",), target_name=" "
@@ -323,23 +323,6 @@ def test_update_properties_needs_the_loaded_uuid(tables_repo: InMemoryTablesRepo
         UpdateTablePropertiesService(tables_repo).execute(
             UpdateTablePropertiesUseCaseInput(catalog="sales", namespace=("retail",), name="orders", expected_uuid=" ")
         )
-
-
-@pytest.mark.parametrize(("namespace", "name"), [((), "t"), (("a",), ""), (("a",), "x\x1fy"), ((" ",), "t")])
-def test_table_id_from_parts_rejects_bad_parts(namespace: tuple[str, ...], name: str):
-    """A table needs a namespace, a name without U+001F, and no blank part."""
-    with pytest.raises(ValidationError):
-        table_id_from_parts("sales", namespace, name)
-
-
-@pytest.mark.parametrize(
-    ("catalog", "namespace", "name"),
-    [("a\x1fb", ("c",), "t"), ("sales", ("a\x1fb",), "t"), ("sales", ("a",), "t\x1fu")],
-)
-def test_table_id_from_parts_refuses_the_unit_separator_anywhere(catalog: str, namespace: tuple[str, ...], name: str):
-    """U+001F in the catalog, a part or the name is a validation error, never another table's id."""
-    with pytest.raises(ValidationError, match="must not contain the unit separator U\\+001F"):
-        table_id_from_parts(catalog, namespace, name)
 
 
 def test_get_unknown_table_names_the_namespace_as_a_list(tables_repo: InMemoryTablesRepo):

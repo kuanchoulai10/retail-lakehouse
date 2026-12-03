@@ -23,7 +23,9 @@ from context.catalog.application.port.inbound.table import (
     UpdateTablePropertiesUseCaseInput,
     UpdateTablePropertiesUseCaseOutput,
 )
+from context.catalog.application.service.table import GetTableService
 from tests.context.catalog.adapter.inbound.web.web_test_support import StubUseCase, build_client
+from tests.context.catalog.fakes.in_memory_tables_repo import InMemoryTablesRepo
 
 BASE = "/v1/catalogs/sales/namespaces/retail/tables"
 
@@ -368,3 +370,12 @@ def test_reset_table_properties_rejects_unknown_fields():
     )
 
     assert response.status_code == 422
+
+
+def test_blank_table_name_answers_422_with_the_reason():
+    """A blank table name in the path answers 422 with the id rule's text, through the real use case."""
+    client = build_client(get_table=GetTableService(InMemoryTablesRepo()))
+
+    response = client.get(f"{BASE}/%20")
+
+    assert (response.status_code, response.json()) == (422, {"detail": "table name must not be blank"})

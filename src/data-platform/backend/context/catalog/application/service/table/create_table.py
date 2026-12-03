@@ -10,11 +10,10 @@ from context.catalog.application.port.inbound.table import (
     CreateTableUseCaseInput,
     CreateTableUseCaseOutput,
 )
-from context.catalog.application.port.outbound.table import Schema, SchemaField, Table
+from context.catalog.application.port.outbound.table import Schema, SchemaField, Table, TableId
 from context.catalog.application.service.table.partition_spec_from_request import (
     partition_spec_from_request,
 )
-from context.catalog.application.service.table.table_id_from_parts import table_id_from_parts
 from context.catalog.application.service.table.table_output_fields import table_output_fields
 
 if TYPE_CHECKING:
@@ -52,7 +51,7 @@ class CreateTableService(CreateTableUseCase):
 
     def execute(self, request: CreateTableUseCaseInput) -> CreateTableUseCaseOutput:
         """Validate the form, create the table and return it as the catalog saved it."""
-        table_id = table_id_from_parts(request.catalog, request.namespace, request.name)
+        table_id = TableId.of(request.catalog, request.namespace, request.name)
         schema = _schema(request.schema_fields)
         location = request.location.strip() if request.location and request.location.strip() else None
         table = Table.define(

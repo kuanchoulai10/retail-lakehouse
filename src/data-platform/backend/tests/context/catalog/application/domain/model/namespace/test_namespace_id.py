@@ -71,3 +71,61 @@ def test_assigning_wrong_properties_is_rejected_and_changes_nothing(value: objec
         namespace.properties = value  # ty: ignore[invalid-assignment]
 
     assert namespace.properties == {"owner": "de"}
+
+
+@pytest.mark.parametrize(
+    ("catalog", "parts", "message"),
+    [
+        (" ", ("a",), "catalog name must not be blank"),
+        ("\x1f", ("a",), "catalog name must not be blank"),
+        ("sales", (), "namespace must have at least one part"),
+        ("a\x1fb", (), "namespace must have at least one part"),
+        ("sales", ("",), "namespace parts must not be blank"),
+        ("sales", ("a", " "), "namespace parts must not be blank"),
+        ("a\x1fb", ("c",), "catalog name must not contain the unit separator U+001F"),
+        ("sales", ("a\x1fb",), "namespace parts must not contain the unit separator U+001F"),
+    ],
+)
+def test_namespace_id_refuses_a_blank_or_missing_part_with_the_forms_text(catalog, parts, message):
+    """A blank catalog, no parts or a blank part is refused before the unit separator, in that order."""
+    with pytest.raises(InvariantViolation) as refused:
+        NamespaceId.of(catalog, parts)
+
+    assert str(refused.value) == message
+
+
+def test_namespace_id_of_a_valid_multi_level_namespace_still_builds():
+    """A namespace of several levels, with dots and spaces inside its parts, is built as before."""
+    namespace_id = NamespaceId.of("sales", ("a.b", "c d", "e"))
+
+    assert (namespace_id.catalog, namespace_id.parts) == ("sales", ("a.b", "c d", "e"))
+
+
+@pytest.mark.parametrize("parts", [(), ("",), ("a", " ")])
+def test_namespace_id_rejects_empty_or_blank_parts(parts: tuple[str, ...]):
+    """A namespace needs at least one part and none may be blank."""
+    with pytest.raises(InvariantViolation):
+        NamespaceId.of("sales", parts)
+
+
+def test_namespace_id_rejects_a_part_with_the_unit_separator():
+    """U+001F joins the parts in a path, so it cannot be inside one."""
+    with pytest.raises(InvariantViolation, match="U\\+001F"):
+        NamespaceId.of("sales", ("a\x1fb",))
+
+
+def test_namespace_id_rejects_a_blank_catalog():
+    """A blank catalog name is refused."""
+    with pytest.raises(InvariantViolation):
+        NamespaceId.of(" ", ("a",))
+
+
+def test_namespace_id_keeps_dots_and_spaces():
+    """Dots and spaces are ordinary characters of a part."""
+    assert NamespaceId.of("sales", ("a.b", "c d")).parts == ("a.b", "c d")
+
+
+def test_namespace_id_rejects_a_catalog_with_the_unit_separator():
+    """A catalog holding U+001F would reroute to another catalog, so it is refused."""
+    with pytest.raises(InvariantViolation, match="catalog name must not contain the unit separator"):
+        NamespaceId.of("a\x1fb", ("c",))

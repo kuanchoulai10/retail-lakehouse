@@ -9,7 +9,7 @@ from context.catalog.application.port.inbound.view import (
     DeleteViewUseCaseInput,
     DeleteViewUseCaseOutput,
 )
-from context.catalog.application.service.view.view_id_from_parts import view_id_from_parts
+from context.catalog.application.port.outbound.view import ViewId
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.view import ViewsRepo
@@ -24,5 +24,5 @@ class DeleteViewService(DeleteViewUseCase):
 
     def execute(self, request: DeleteViewUseCaseInput) -> DeleteViewUseCaseOutput:
         """Drop the view; the repo raises NotFoundError for an unknown one."""
-        self._views_repo.delete(view_id_from_parts(request.catalog, request.namespace, request.name))
+        self._views_repo.delete(ViewId.of(request.catalog, request.namespace, request.name))
         return DeleteViewUseCaseOutput()

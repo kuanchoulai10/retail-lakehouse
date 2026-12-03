@@ -9,9 +9,7 @@ from context.catalog.application.port.inbound.generic_table import (
     DeleteGenericTableUseCaseInput,
     DeleteGenericTableUseCaseOutput,
 )
-from context.catalog.application.service.generic_table.generic_table_id_from_parts import (
-    generic_table_id_from_parts,
-)
+from context.catalog.application.port.outbound.generic_table import GenericTableId
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.generic_table import GenericTablesRepo
@@ -26,5 +24,5 @@ class DeleteGenericTableService(DeleteGenericTableUseCase):
 
     def execute(self, request: DeleteGenericTableUseCaseInput) -> DeleteGenericTableUseCaseOutput:
         """Drop the generic table; the repo raises NotFoundError for an unknown one."""
-        self._generic_tables_repo.delete(generic_table_id_from_parts(request.catalog, request.namespace, request.name))
+        self._generic_tables_repo.delete(GenericTableId.of(request.catalog, request.namespace, request.name))
         return DeleteGenericTableUseCaseOutput()

@@ -15,7 +15,9 @@ from context.catalog.application.port.inbound.generic_table import (
     ListGenericTablesUseCaseInput,
     ListGenericTablesUseCaseOutput,
 )
+from context.catalog.application.service.generic_table import GetGenericTableService
 from tests.context.catalog.adapter.inbound.web.web_test_support import StubUseCase, build_client
+from tests.context.catalog.fakes.in_memory_generic_tables_repo import InMemoryGenericTablesRepo
 
 BASE = "/v1/catalogs/sales/namespaces/retail/generic-tables"
 
@@ -147,3 +149,12 @@ def test_delete_generic_table_returns_204():
 
     assert (response.status_code, response.content) == (204, b"")
     assert stub.requests == [DeleteGenericTableUseCaseInput(catalog="sales", namespace=("retail",), name="events")]
+
+
+def test_blank_generic_table_name_answers_422_with_the_reason():
+    """A blank generic table name in the path answers 422 with the id rule's text, through the real use case."""
+    client = build_client(get_generic_table=GetGenericTableService(InMemoryGenericTablesRepo()))
+
+    response = client.get(f"{BASE}/%20")
+
+    assert (response.status_code, response.json()) == (422, {"detail": "generic table name must not be blank"})

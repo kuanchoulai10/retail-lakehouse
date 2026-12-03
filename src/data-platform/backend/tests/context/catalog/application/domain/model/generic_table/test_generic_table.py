@@ -74,3 +74,45 @@ def test_assigning_a_wrong_type_is_rejected_and_changes_nothing(field: str, valu
         setattr(table, field, value)
 
     assert table.model_dump() == before
+
+
+@pytest.mark.parametrize(
+    ("catalog", "namespace", "name", "message"),
+    [
+        (" ", ("a",), "t", "catalog name must not be blank"),
+        ("sales", (), "t", "namespace must have at least one part"),
+        ("sales", (" ",), "t", "namespace parts must not be blank"),
+        ("sales", ("a",), "", "generic table name must not be blank"),
+        ("sales", ("a",), "  ", "generic table name must not be blank"),
+        ("a\x1fb", ("c",), "t", "catalog name must not contain the unit separator U+001F"),
+        ("sales", ("a\x1fb",), "t", "namespace parts must not contain the unit separator U+001F"),
+        ("sales", ("a",), "t\x1fu", "generic table name must not contain the unit separator U+001F"),
+        ("sales", ("a\x1fb",), " ", "namespace parts must not contain the unit separator U+001F"),
+    ],
+)
+def test_generic_table_id_refuses_a_blank_component_with_the_forms_text(catalog, namespace, name, message):
+    """A blank catalog, no namespace, a blank part or a blank name is refused with the form's text.
+
+    The namespace is checked whole before the name, as the form did.
+    """
+    with pytest.raises(InvariantViolation) as refused:
+        GenericTableId.of(catalog, namespace, name)
+
+    assert str(refused.value) == message
+
+
+def test_generic_table_id_in_a_valid_multi_level_namespace_still_builds():
+    """An id in a namespace of several levels, with dots and spaces inside its parts, is built as before."""
+    built = GenericTableId.of("sales", ("a.b", "c d", "e"), "x y.z")
+
+    assert (built.catalog, built.namespace, built.name) == ("sales", ("a.b", "c d", "e"), "x y.z")
+
+
+@pytest.mark.parametrize(
+    ("catalog", "namespace", "name"),
+    [("a\x1fb", ("c",), "t"), ("sales", ("a\x1fb",), "t"), ("sales", ("a",), "t\x1fu")],
+)
+def test_generic_table_id_refuses_the_unit_separator_anywhere(catalog: str, namespace: tuple[str, ...], name: str):
+    """U+001F in the catalog, a part or the name is refused, never another object's id."""
+    with pytest.raises(InvariantViolation, match="must not contain the unit separator U\\+001F"):
+        GenericTableId.of(catalog, namespace, name)

@@ -9,7 +9,7 @@ from context.catalog.application.port.inbound.generic_table import (
     ListGenericTablesUseCaseInput,
     ListGenericTablesUseCaseOutput,
 )
-from context.catalog.application.service.namespace import namespace_id_from_parts
+from context.catalog.application.port.outbound.generic_table import NamespaceId
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.generic_table import GenericTablesRepo
@@ -24,7 +24,7 @@ class ListGenericTablesService(ListGenericTablesUseCase):
 
     def execute(self, request: ListGenericTablesUseCaseInput) -> ListGenericTablesUseCaseOutput:
         """Validate the namespace and return its generic tables' identities."""
-        found = self._generic_tables_repo.list_in(namespace_id_from_parts(request.catalog, request.namespace))
+        found = self._generic_tables_repo.list_in(NamespaceId.of(request.catalog, request.namespace))
         return ListGenericTablesUseCaseOutput(
             items=tuple(
                 ListGenericTablesUseCaseOutput.GenericTable(

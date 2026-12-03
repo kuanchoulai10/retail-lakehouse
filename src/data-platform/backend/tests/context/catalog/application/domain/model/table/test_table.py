@@ -320,3 +320,52 @@ def test_column_paths_prefer_a_higher_schema_id_over_a_lower_one_when_the_curren
     table = _versioned(schemas=(_schema(0, old), _schema(1, newer), _schema(2)), current_schema_id=2)
 
     assert table.column_paths()[3] == ("newer_name",)
+
+
+@pytest.mark.parametrize(
+    ("catalog", "namespace", "name", "message"),
+    [
+        (" ", ("a",), "t", "catalog name must not be blank"),
+        ("sales", (), "t", "namespace must have at least one part"),
+        ("sales", (" ",), "t", "namespace parts must not be blank"),
+        ("sales", ("a",), "", "table name must not be blank"),
+        ("sales", ("a",), "  ", "table name must not be blank"),
+        ("a\x1fb", ("c",), "t", "catalog name must not contain the unit separator U+001F"),
+        ("sales", ("a\x1fb",), "t", "namespace parts must not contain the unit separator U+001F"),
+        ("sales", ("a",), "t\x1fu", "table name must not contain the unit separator U+001F"),
+        ("sales", ("a\x1fb",), " ", "namespace parts must not contain the unit separator U+001F"),
+    ],
+)
+def test_table_id_refuses_a_blank_component_with_the_forms_text(catalog, namespace, name, message):
+    """A blank catalog, no namespace, a blank part or a blank name is refused with the form's text.
+
+    The namespace is checked whole before the name, as the form did.
+    """
+    with pytest.raises(InvariantViolation) as refused:
+        TableId.of(catalog, namespace, name)
+
+    assert str(refused.value) == message
+
+
+def test_table_id_in_a_valid_multi_level_namespace_still_builds():
+    """An id in a namespace of several levels, with dots and spaces inside its parts, is built as before."""
+    built = TableId.of("sales", ("a.b", "c d", "e"), "x y.z")
+
+    assert (built.catalog, built.namespace, built.name) == ("sales", ("a.b", "c d", "e"), "x y.z")
+
+
+@pytest.mark.parametrize(("namespace", "name"), [((), "t"), (("a",), ""), (("a",), "x\x1fy"), ((" ",), "t")])
+def test_table_id_rejects_bad_parts(namespace: tuple[str, ...], name: str):
+    """A table needs a namespace, a name without U+001F, and no blank part."""
+    with pytest.raises(InvariantViolation):
+        TableId.of("sales", namespace, name)
+
+
+@pytest.mark.parametrize(
+    ("catalog", "namespace", "name"),
+    [("a\x1fb", ("c",), "t"), ("sales", ("a\x1fb",), "t"), ("sales", ("a",), "t\x1fu")],
+)
+def test_table_id_refuses_the_unit_separator_anywhere(catalog: str, namespace: tuple[str, ...], name: str):
+    """U+001F in the catalog, a part or the name is refused, never another table's id."""
+    with pytest.raises(InvariantViolation, match="must not contain the unit separator U\\+001F"):
+        TableId.of(catalog, namespace, name)

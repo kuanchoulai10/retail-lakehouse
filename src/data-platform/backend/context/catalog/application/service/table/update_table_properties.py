@@ -10,7 +10,7 @@ from context.catalog.application.port.inbound.table import (
     UpdateTablePropertiesUseCaseInput,
     UpdateTablePropertiesUseCaseOutput,
 )
-from context.catalog.application.service.table.table_id_from_parts import table_id_from_parts
+from context.catalog.application.port.outbound.table import TableId
 from context.catalog.application.service.table.table_output_fields import table_output_fields
 
 if TYPE_CHECKING:
@@ -26,7 +26,7 @@ class UpdateTablePropertiesService(UpdateTablePropertiesUseCase):
 
     def execute(self, request: UpdateTablePropertiesUseCaseInput) -> UpdateTablePropertiesUseCaseOutput:
         """Refuse a key both set and removed, then save; a changed table is a ConflictError asking to reload."""
-        table_id = table_id_from_parts(request.catalog, request.namespace, request.name)
+        table_id = TableId.of(request.catalog, request.namespace, request.name)
         if not request.expected_uuid.strip():
             raise ValidationError("expected_uuid must be the uuid of the table as it was loaded")
         both = sorted(set(request.updates) & set(request.removals))

@@ -9,7 +9,7 @@ from context.catalog.application.port.inbound.table import (
     ListTablesUseCaseInput,
     ListTablesUseCaseOutput,
 )
-from context.catalog.application.service.namespace import namespace_id_from_parts
+from context.catalog.application.port.outbound.table import NamespaceId
 
 if TYPE_CHECKING:
     from context.catalog.application.port.outbound.table import TablesRepo
@@ -24,7 +24,7 @@ class ListTablesService(ListTablesUseCase):
 
     def execute(self, request: ListTablesUseCaseInput) -> ListTablesUseCaseOutput:
         """Validate the namespace and return its tables' identities."""
-        found = self._tables_repo.list_in(namespace_id_from_parts(request.catalog, request.namespace))
+        found = self._tables_repo.list_in(NamespaceId.of(request.catalog, request.namespace))
         return ListTablesUseCaseOutput(
             items=tuple(
                 ListTablesUseCaseOutput.Table(catalog=t.catalog, namespace=tuple(t.namespace), name=t.name)
