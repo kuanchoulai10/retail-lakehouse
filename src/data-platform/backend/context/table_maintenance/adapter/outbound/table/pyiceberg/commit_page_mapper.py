@@ -17,6 +17,16 @@ if TYPE_CHECKING:
     from pyiceberg.table import Table
     from pyiceberg.table.snapshots import Snapshot
 
+_COUNTER_KEYS = {
+    "added_records": "added-records",
+    "deleted_records": "deleted-records",
+    "added_data_files": "added-data-files",
+    "deleted_data_files": "deleted-data-files",
+    "added_delete_files": "added-delete-files",
+    "removed_delete_files": "removed-delete-files",
+}
+"""Each counter a commit carries, by the Iceberg snapshot summary key it is read from."""
+
 
 def commit_page_from_table(table: Table, selection: TableCommitSelection) -> TableCommitPage:
     """Build the newest-first page of the commits ``selection`` keeps, cut at its limit."""
@@ -61,4 +71,13 @@ def _commit(snapshot: Snapshot) -> dict[str, object]:
         "schema_id": snapshot.schema_id,
         "summary": summary,
         "writer": commit_writer_of(summary),
+        **{field: _summary_int(summary, key) for field, key in _COUNTER_KEYS.items()},
     }
+
+
+def _summary_int(summary: dict[str, str], key: str) -> int | None:
+    """Return a snapshot summary counter as an int, or None if absent or invalid."""
+    try:
+        return int(summary[key])
+    except KeyError, ValueError:
+        return None

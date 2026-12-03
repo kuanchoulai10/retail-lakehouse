@@ -10,7 +10,13 @@ from context.table_maintenance.application.domain.model.shared import (
     MaintenanceOperation,
     TableMaintenanceRunId,
 )
-from context.table_maintenance.application.domain.model.table_maintenance_run import InvalidRunTransition
+from context.table_maintenance.application.domain.model.table_maintenance_run import (
+    ExpireSnapshotsJobContent,
+    InvalidRunTransition,
+    RemoveOrphanFilesJobContent,
+    RewriteDataFilesJobContent,
+    RewriteManifestsJobContent,
+)
 from context.table_maintenance.application.exceptions import (
     NotFoundError,
     ValidationError,
@@ -21,12 +27,19 @@ from context.table_maintenance.application.port.inbound.table_maintenance_run im
     SubmitMaintenanceOperationUseCaseOutput,
 )
 from context.table_maintenance.application.port.outbound.table_maintenance_run import (
+    ExpireSnapshotsJob,
+    JobPartitionField,
+    JobPartitionSpec,
+    RemoveOrphanFilesJob,
+    RewriteDataFilesJob,
+    RewriteManifestsJob,
     SubmitMaintenanceJobGatewayInput,
 )
 from context.table_maintenance.application.service.shared import translate_domain_errors
-from context.table_maintenance.application.service.table_maintenance_run.gateway_job_of import gateway_job_of
 
 if TYPE_CHECKING:
+    from context.table_maintenance.application.domain.model.shared import SpecPartitions
+    from context.table_maintenance.application.domain.model.table_maintenance_run import MaintenanceJobContent
     from context.table_maintenance.application.port.outbound.table import TablesRepo
     from context.table_maintenance.application.port.outbound.table_maintenance_run import (
         SubmitMaintenanceJobGateway,
@@ -34,6 +47,39 @@ if TYPE_CHECKING:
     )
 
 logger = logging.getLogger(__name__)
+
+
+def _gateway_job(
+    content: MaintenanceJobContent,
+) -> RewriteDataFilesJob | RewriteManifestsJob | ExpireSnapshotsJob | RemoveOrphanFilesJob:
+    """Return the job the submit port takes for ``content``: its settings, options left unset left out."""
+    options = content.options.to_primitives()
+    match content:
+        case RewriteDataFilesJobContent():
+            return RewriteDataFilesJob(
+                target_file_size_bytes=content.target_file_size_bytes,
+                partitions=tuple(_job_partitions(selection) for selection in content.partitions),
+                **options,
+            )
+        case RewriteManifestsJobContent():
+            return RewriteManifestsJob(**options)
+        case ExpireSnapshotsJobContent():
+            return ExpireSnapshotsJob(older_than=content.older_than, retain_last=content.retain_last, **options)
+        case RemoveOrphanFilesJobContent():
+            return RemoveOrphanFilesJob(older_than=content.older_than, **options)
+
+
+def _job_partitions(selection: SpecPartitions) -> JobPartitionSpec:
+    return JobPartitionSpec(
+        spec_id=selection.spec.spec_id,
+        fields=tuple(
+            JobPartitionField(
+                source_column=field.source_column, source_type=field.source_type, transform=field.transform
+            )
+            for field in selection.spec.fields
+        ),
+        values=selection.values,
+    )
 
 
 class SubmitMaintenanceOperationService(SubmitMaintenanceOperationUseCase):
@@ -89,7 +135,7 @@ class SubmitMaintenanceOperationService(SubmitMaintenanceOperationUseCase):
                 catalog=table.name.catalog,
                 namespace=table.name.namespace,
                 table=table.name.table,
-                job=gateway_job_of(run.content),
+                job=_gateway_job(run.content),
                 result_report_url=f"{request.result_report_base_url.rstrip('/')}/v1/table-maintenance-runs/{request.run_id}/result",
                 size=size.value,
                 priority=run.priority.value,

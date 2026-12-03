@@ -47,7 +47,6 @@ from context.table_maintenance.application.service.table.registration_outcome im
 from context.table_maintenance.application.service.table.set_table_priority import (
     SetTablePriorityService,
 )
-from context.table_maintenance.application.service.table.summary_int import summary_int
 from context.table_maintenance.application.service.table.sync_discovered_tables import (
     SyncDiscoveredTablesService,
 )
@@ -77,5 +76,4 @@ __all__ = [
     "TriggerTableMaintenanceService",
     "TriggerTableReconciliationService",
     "register_discovered_table",
-    "summary_int",
 ]

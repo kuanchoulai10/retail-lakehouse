@@ -14,9 +14,6 @@ from context.table_maintenance.application.service.table_maintenance_run.delete_
 from context.table_maintenance.application.service.table_maintenance_run.forward_table_maintenance_result import (
     ForwardTableMaintenanceResultService,
 )
-from context.table_maintenance.application.service.table_maintenance_run.gateway_job_of import (
-    gateway_job_of,
-)
 from context.table_maintenance.application.service.table_maintenance_run.get_maintenance_job_processes import (
     GetMaintenanceJobProcessesService,
 )
@@ -67,5 +64,4 @@ __all__ = [
     "RecordTableMaintenanceOperationResultService",
     "SkipTableMaintenanceRunService",
     "SubmitMaintenanceOperationService",
-    "gateway_job_of",
 ]

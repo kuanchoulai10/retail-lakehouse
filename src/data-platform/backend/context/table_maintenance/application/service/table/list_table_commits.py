@@ -16,7 +16,6 @@ from context.table_maintenance.application.port.outbound.table import (
     TableCommitSelection,
     TableMetadataRef,
 )
-from context.table_maintenance.application.service.table.summary_int import summary_int
 
 if TYPE_CHECKING:
     from typing import Any
@@ -42,7 +41,6 @@ def _raise_not_in_catalog(table: Table) -> NoReturn:
 
 
 def _to_item(commit: dict[str, Any]) -> ListTableCommitsUseCaseOutput.Commit:
-    summary = commit["summary"]
     return ListTableCommitsUseCaseOutput.Commit(
         snapshot_id=commit["snapshot_id"],
         parent_id=commit["parent_id"],
@@ -50,13 +48,13 @@ def _to_item(commit: dict[str, Any]) -> ListTableCommitsUseCaseOutput.Commit:
         operation=commit["operation"],
         writer=commit["writer"],
         schema_id=commit["schema_id"],
-        added_records=summary_int(summary, "added-records"),
-        deleted_records=summary_int(summary, "deleted-records"),
-        added_data_files=summary_int(summary, "added-data-files"),
-        deleted_data_files=summary_int(summary, "deleted-data-files"),
-        added_delete_files=summary_int(summary, "added-delete-files"),
-        removed_delete_files=summary_int(summary, "removed-delete-files"),
-        summary=summary,
+        added_records=commit["added_records"],
+        deleted_records=commit["deleted_records"],
+        added_data_files=commit["added_data_files"],
+        deleted_data_files=commit["deleted_data_files"],
+        added_delete_files=commit["added_delete_files"],
+        removed_delete_files=commit["removed_delete_files"],
+        summary=commit["summary"],
     )
 
 

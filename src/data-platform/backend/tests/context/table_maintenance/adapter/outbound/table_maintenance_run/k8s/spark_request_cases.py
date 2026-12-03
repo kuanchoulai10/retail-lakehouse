@@ -1,233 +1,153 @@
-"""Define the planning inputs whose Spark request the golden file pins."""
+"""Define the jobs whose Spark request the golden file pins."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
-from context.table_maintenance.application.domain.model.shared import (
-    MaintenanceOperation,
-    PartitionFieldInfo,
-    PartitionSpecInfo,
-    PartitionStats,
+from context.table_maintenance.application.port.outbound.table_maintenance_run import (
+    ExpireSnapshotsJob,
+    JobPartitionField,
+    JobPartitionSpec,
+    RemoveOrphanFilesJob,
+    RewriteDataFilesJob,
+    RewriteManifestsJob,
 )
-from context.table_maintenance.application.domain.model.table_maintenance_policy import (
-    AtMost,
-    ExpireSnapshotsOptions,
-    ExpireSnapshotsSpec,
-    ExpireSnapshotsTarget,
-    MaintenancePolicyContent,
-    PrefixMismatchMode,
-    RemoveOrphanFilesOptions,
-    RemoveOrphanFilesSpec,
-    RemoveOrphanFilesTarget,
-    RewriteDataFilesOptions,
-    RewriteDataFilesSpec,
-    RewriteDataFilesStrategy,
-    RewriteDataFilesTarget,
-    RewriteManifestsOptions,
-    RewriteManifestsSpec,
-    RewriteManifestsTarget,
-)
-from tests.context.table_maintenance.fakes.policy_with_operation import policy_with_operation
 
-OPS = MaintenanceOperation
-DEFAULT = MaintenancePolicyContent.platform_default()
-NOW = datetime(2026, 10, 24, 12, tzinfo=UTC)
-NOW_TAIPEI = datetime(2026, 10, 24, 20, 15, 30, 123456, tzinfo=timezone(timedelta(hours=8)))
+TAIPEI = timezone(timedelta(hours=8))
+PLATFORM_DEFAULT_TARGET_SIZE = 536870912
 
 
 @dataclass(frozen=True)
 class SparkRequestCase:
-    """One planning input: an operation, its policy and table, and the partitions selected."""
+    """One job the submit port is given, and the catalog it runs in."""
 
     name: str
-    operation: MaintenanceOperation
-    policy: MaintenancePolicyContent
-    properties: dict[str, str]
-    now: datetime
+    job: RewriteDataFilesJob | RewriteManifestsJob | ExpireSnapshotsJob | RemoveOrphanFilesJob
     catalog: str = "iceberg"
-    specs: tuple[PartitionSpecInfo, ...] = ()
-    partitions: tuple[PartitionStats, ...] = ()
 
 
-def _without(operation: MaintenanceOperation) -> MaintenancePolicyContent:
-    return policy_with_operation(DEFAULT, operation, None)
+def _field(column: str, source_type: str, transform: str) -> JobPartitionField:
+    return JobPartitionField(source_column=column, source_type=source_type, transform=transform)
 
 
-def _field(column: str, source_type: str, transform: str, field_id: int = 1000) -> PartitionFieldInfo:
-    return PartitionFieldInfo(
-        field_id=field_id, name=column, source_column=column, source_type=source_type, transform=transform
+def _default_compaction(*partitions: JobPartitionSpec) -> RewriteDataFilesJob:
+    """Return the platform default policy's compaction of ``partitions`` (none: the whole table)."""
+    return RewriteDataFilesJob(
+        target_file_size_bytes=PLATFORM_DEFAULT_TARGET_SIZE,
+        partitions=partitions,
+        min_input_files=2,
+        partial_progress_enabled=True,
     )
 
-
-def _spec(spec_id: int, *fields: PartitionFieldInfo) -> PartitionSpecInfo:
-    return PartitionSpecInfo(spec_id=spec_id, fields=fields)
-
-
-def _part(spec_id: int, *values: str | float | bool | None) -> PartitionStats:
-    return PartitionStats(
-        spec_id=spec_id,
-        values=values,
-        data_file_count=3,
-        position_delete_file_count=0,
-        equality_delete_file_count=0,
-        total_data_file_size_bytes=1,
-    )
-
-
-_EVERY_OPTION = RewriteDataFilesOptions(
-    strategy=RewriteDataFilesStrategy.SORT,
-    sort_order="id DESC NULLS LAST, ts",
-    min_input_files=4,
-    partial_progress_enabled=True,
-    partial_progress_max_commits=7,
-    max_concurrent_file_group_rewrites=3,
-    rewrite_all=False,
-    delete_file_threshold=2,
-    remove_dangling_deletes=True,
-    max_file_group_size_bytes=1073741824,
-)
-_COMPACT_EVERY_OPTION = policy_with_operation(
-    DEFAULT,
-    OPS.REWRITE_DATA_FILES,
-    RewriteDataFilesSpec(target=RewriteDataFilesTarget(reducible_files=AtMost(at_most=5)), options=_EVERY_OPTION),
-)
-_REGION = _spec(0, _field("region", "string", "identity"))
-_DAY_BUCKET = _spec(0, _field("ts", "timestamptz", "day"), _field("id", "long", "bucket[16]", 1001))
-_SCALARS = _spec(
-    0,
-    _field("name", "string", "truncate[4]"),
-    _field("flag", "boolean", "identity", 1001),
-    _field("price", "decimal(10, 2)", "identity", 1002),
-    _field("score", "double", "identity", 1003),
-    _field("seq", "long", "identity", 1004),
-    _field("note", "string", "identity", 1005),
-)
-_TIMES = _spec(
-    0,
-    _field("d", "date", "month"),
-    _field("y", "date", "year", 1001),
-    _field("t", "timestamp", "hour", 1002),
-)
-_NESTED = _spec(0, _field("a.b", "int", "identity"), _field("a.c", "long", "bucket[4]", 1001))
 
 SPARK_REQUEST_CASES: tuple[SparkRequestCase, ...] = (
-    SparkRequestCase("compaction_every_option", OPS.REWRITE_DATA_FILES, _COMPACT_EVERY_OPTION, {}, NOW),
-    SparkRequestCase("compaction_platform_default", OPS.REWRITE_DATA_FILES, DEFAULT, {}, NOW),
     SparkRequestCase(
-        "compaction_left_out_with_table_size",
-        OPS.REWRITE_DATA_FILES,
-        _without(OPS.REWRITE_DATA_FILES),
-        {"write.target-file-size-bytes": "134217728"},
-        NOW,
+        "compaction_every_option",
+        RewriteDataFilesJob(
+            target_file_size_bytes=PLATFORM_DEFAULT_TARGET_SIZE,
+            strategy="sort",
+            sort_order="id DESC NULLS LAST, ts",
+            min_input_files=4,
+            partial_progress_enabled=True,
+            partial_progress_max_commits=7,
+            max_concurrent_file_group_rewrites=3,
+            rewrite_all=False,
+            delete_file_threshold=2,
+            remove_dangling_deletes=True,
+            max_file_group_size_bytes=1073741824,
+        ),
     ),
+    SparkRequestCase("compaction_platform_default", _default_compaction()),
+    SparkRequestCase("compaction_left_out_with_table_size", RewriteDataFilesJob(target_file_size_bytes=134217728)),
     SparkRequestCase(
         "compaction_quote_and_backslash",
-        OPS.REWRITE_DATA_FILES,
-        DEFAULT,
-        {},
-        NOW,
-        specs=(_REGION,),
-        partitions=(_part(0, "o'neil"), _part(0, "a\\b")),
+        _default_compaction(
+            JobPartitionSpec(
+                spec_id=0, fields=(_field("region", "string", "identity"),), values=(("o'neil",), ("a\\b",))
+            )
+        ),
     ),
     SparkRequestCase(
         "compaction_day_and_bucket",
-        OPS.REWRITE_DATA_FILES,
-        DEFAULT,
-        {},
-        NOW,
-        specs=(_DAY_BUCKET,),
-        partitions=(_part(0, 20385, 7), _part(0, 20386, 0)),
+        _default_compaction(
+            JobPartitionSpec(
+                spec_id=0,
+                fields=(_field("ts", "timestamptz", "day"), _field("id", "long", "bucket[16]")),
+                values=((20385, 7), (20386, 0)),
+            )
+        ),
     ),
     SparkRequestCase(
         "compaction_evolved_spec",
-        OPS.REWRITE_DATA_FILES,
-        DEFAULT,
-        {},
-        NOW,
-        specs=(_spec(1, _field("ts", "timestamptz", "day")), _REGION),
-        partitions=(_part(1, 20385), _part(0, "eu"), _part(1, 20384)),
+        _default_compaction(
+            JobPartitionSpec(spec_id=0, fields=(_field("region", "string", "identity"),), values=(("eu",),)),
+            JobPartitionSpec(spec_id=1, fields=(_field("ts", "timestamptz", "day"),), values=((20385,), (20384,))),
+        ),
     ),
     SparkRequestCase(
         "compaction_month_year_hour",
-        OPS.REWRITE_DATA_FILES,
-        DEFAULT,
-        {},
-        NOW,
-        specs=(_TIMES,),
-        partitions=(_part(0, 681, 56, 489240),),
+        _default_compaction(
+            JobPartitionSpec(
+                spec_id=0,
+                fields=(_field("d", "date", "month"), _field("y", "date", "year"), _field("t", "timestamp", "hour")),
+                values=((681, 56, 489240),),
+            )
+        ),
     ),
     SparkRequestCase(
         "compaction_scalar_values_and_null",
-        OPS.REWRITE_DATA_FILES,
-        DEFAULT,
-        {},
-        NOW,
-        specs=(_SCALARS,),
-        partitions=(_part(0, "abcd", True, "12.50", 1.5, 9000000000, None),),
+        _default_compaction(
+            JobPartitionSpec(
+                spec_id=0,
+                fields=(
+                    _field("name", "string", "truncate[4]"),
+                    _field("flag", "boolean", "identity"),
+                    _field("price", "decimal(10, 2)", "identity"),
+                    _field("score", "double", "identity"),
+                    _field("seq", "long", "identity"),
+                    _field("note", "string", "identity"),
+                ),
+                values=(("abcd", True, "12.50", 1.5, 9000000000, None),),
+            )
+        ),
     ),
     SparkRequestCase(
         "compaction_nested_column_and_backtick_catalog",
-        OPS.REWRITE_DATA_FILES,
-        DEFAULT,
-        {},
-        NOW,
-        catalog="ice`berg",
-        specs=(_NESTED,),
-        partitions=(_part(0, 3, 1),),
-    ),
-    SparkRequestCase(
-        "manifests_with_caching",
-        OPS.REWRITE_MANIFESTS,
-        policy_with_operation(
-            DEFAULT,
-            OPS.REWRITE_MANIFESTS,
-            RewriteManifestsSpec(
-                target=RewriteManifestsTarget(small_manifests=AtMost(at_most=5)),
-                options=RewriteManifestsOptions(use_caching=False),
-            ),
+        _default_compaction(
+            JobPartitionSpec(
+                spec_id=0,
+                fields=(_field("a.b", "int", "identity"), _field("a.c", "long", "bucket[4]")),
+                values=((3, 1),),
+            )
         ),
-        {},
-        NOW,
+        catalog="ice`berg",
     ),
-    SparkRequestCase("manifests_left_out", OPS.REWRITE_MANIFESTS, _without(OPS.REWRITE_MANIFESTS), {}, NOW),
+    SparkRequestCase("manifests_with_caching", RewriteManifestsJob(use_caching=False)),
+    SparkRequestCase("manifests_left_out", RewriteManifestsJob()),
     SparkRequestCase(
         "expiry_with_options",
-        OPS.EXPIRE_SNAPSHOTS,
-        policy_with_operation(
-            DEFAULT,
-            OPS.EXPIRE_SNAPSHOTS,
-            ExpireSnapshotsSpec(
-                target=ExpireSnapshotsTarget(min_snapshots_to_keep=4, max_snapshot_age=timedelta(days=2)),
-                options=ExpireSnapshotsOptions(max_concurrent_deletes=8, stream_results=True),
-            ),
+        ExpireSnapshotsJob(
+            older_than=datetime(2026, 10, 22, 20, 15, 30, 123456, tzinfo=TAIPEI),
+            retain_last=4,
+            max_concurrent_deletes=8,
+            stream_results=True,
         ),
-        {},
-        NOW_TAIPEI,
     ),
     SparkRequestCase(
         "expiry_left_out_with_table_retention",
-        OPS.EXPIRE_SNAPSHOTS,
-        _without(OPS.EXPIRE_SNAPSHOTS),
-        {"history.expire.min-snapshots-to-keep": "3", "history.expire.max-snapshot-age-ms": "3600000"},
-        NOW_TAIPEI,
+        ExpireSnapshotsJob(older_than=datetime(2026, 10, 24, 19, 15, 30, 123456, tzinfo=TAIPEI), retain_last=3),
     ),
     SparkRequestCase(
         "orphans_with_options",
-        OPS.REMOVE_ORPHAN_FILES,
-        policy_with_operation(
-            DEFAULT,
-            OPS.REMOVE_ORPHAN_FILES,
-            RemoveOrphanFilesSpec(
-                target=RemoveOrphanFilesTarget(older_than=timedelta(days=2)),
-                options=RemoveOrphanFilesOptions(
-                    max_concurrent_deletes=4, prefix_mismatch_mode=PrefixMismatchMode.IGNORE
-                ),
-            ),
+        RemoveOrphanFilesJob(
+            older_than=datetime(2026, 10, 22, 20, 15, 30, 123456, tzinfo=TAIPEI),
+            max_concurrent_deletes=4,
+            prefix_mismatch_mode="IGNORE",
         ),
-        {},
-        NOW_TAIPEI,
     ),
-    SparkRequestCase("orphans_left_out", OPS.REMOVE_ORPHAN_FILES, _without(OPS.REMOVE_ORPHAN_FILES), {}, NOW_TAIPEI),
+    SparkRequestCase(
+        "orphans_left_out",
+        RemoveOrphanFilesJob(older_than=datetime(2026, 10, 21, 20, 15, 30, 123456, tzinfo=TAIPEI)),
+    ),
 )

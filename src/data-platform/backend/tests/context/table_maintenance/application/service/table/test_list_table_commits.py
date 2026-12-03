@@ -40,6 +40,12 @@ def _commit(summary: dict[str, str], **overrides):
         "summary": summary,
         "writer": "unknown",
         "schema_id": 1,
+        "added_records": None,
+        "deleted_records": None,
+        "added_data_files": None,
+        "deleted_data_files": None,
+        "added_delete_files": None,
+        "removed_delete_files": None,
     }
     commit.update(overrides)
     return commit
@@ -55,8 +61,16 @@ def test_commits_map_counters_and_writer(service, catalog):
         "added-delete-files": "4",
         "removed-delete-files": "5",
     }
+    counters = {
+        "added_records": 10,
+        "deleted_records": 2,
+        "added_data_files": 3,
+        "deleted_data_files": 1,
+        "added_delete_files": 4,
+        "removed_delete_files": 5,
+    }
     catalog.commit_pages[KEY] = TableCommitPage(
-        table_uuid="u-1", commits=[_commit(summary, writer="spark")], truncated=False
+        table_uuid="u-1", commits=[_commit(summary, writer="spark", **counters)], truncated=False
     )
 
     output = service.execute(ListTableCommitsUseCaseInput(uuid="u-1"))
