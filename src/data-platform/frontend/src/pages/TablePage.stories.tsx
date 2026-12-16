@@ -699,9 +699,9 @@ export const ReconciliationDriftedPartitions: Story = {
     const compaction = within(drawer.getByRole("region", { name: "Rewrite data files" }));
     const list = within(compaction.getByRole("list", { name: "Drifted partitions" }));
     await expect(list.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      expect.stringMatching(/^spec 0: eu, 20410since Nov \d+, \d\d:42$/),
-      expect.stringMatching(/^spec 0: us, 20411since Nov \d+, \d\d:42$/),
-      expect.stringMatching(/^spec 1: apac, nullsince Nov \d+, \d\d:42$/),
+      expect.stringMatching(/^spec 0: eu, 20410; since Nov \d+, \d\d:42$/),
+      expect.stringMatching(/^spec 0: us, 20411; since Nov \d+, \d\d:42$/),
+      expect.stringMatching(/^spec 1: apac, null; since Nov \d+, \d\d:42$/),
     ]);
     const expiry = within(drawer.getByRole("region", { name: "Expire snapshots" }));
     await expect(expiry.getByText("In run cooldown")).toBeVisible();

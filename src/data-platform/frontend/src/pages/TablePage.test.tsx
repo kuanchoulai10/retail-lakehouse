@@ -948,7 +948,7 @@ describe("TablePage", { timeout: 15_000 }, () => {
       const compaction = within(dialog).getByRole("region", { name: "Rewrite data files" });
       const list = within(compaction).getByRole("list", { name: "Drifted partitions" });
       const items = within(list).getAllByRole("listitem").map((item) => item.textContent);
-      expect(items).toEqual(["spec 0: eu, 20410since Nov 8, 22:42", "spec 1: apac, nullsince Nov 10, 09:42"]);
+      expect(items).toEqual(["spec 0: eu, 20410; since Nov 8, 22:42", "spec 1: apac, null; since Nov 10, 09:42"]);
       expect(within(list).getByText("spec 0: eu, 20410")).toHaveClass("font-mono");
       const expiry = within(dialog).getByRole("region", { name: "Expire snapshots" });
       expect(within(expiry).queryByRole("list", { name: "Drifted partitions" })).not.toBeInTheDocument();

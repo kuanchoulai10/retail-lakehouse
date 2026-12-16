@@ -103,6 +103,7 @@ function DriftedPartitions({ partitions }: { partitions: ReconciliationDriftedPa
         {shown.map((p) => (
           <li key={`${p.spec_id}\u001f${JSON.stringify(p.values)}`} className="flex flex-wrap items-baseline justify-between gap-x-4">
             <span className="min-w-0 break-all font-mono text-on-surface">{driftedPartitionText(p)}</span>
+            <span className="sr-only">; </span>
             <span className="shrink-0 tabular-nums text-on-surface-variant">
               since <time dateTime={p.since}>{formatWhen(p.since)}</time>
             </span>
