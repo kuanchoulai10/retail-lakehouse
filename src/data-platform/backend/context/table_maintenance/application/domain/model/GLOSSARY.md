@@ -77,8 +77,12 @@ Why a **Maintenance run assessment** finds a run due or not. Due: `drifted` (the
 _Avoid_: Verdict, not needed, cooling down, off
 
 **Maintenance plan**:
-The **Operations** a **Reconciliation** decides to start, in the order they run: those its **Maintenance run assessments** find due. A **Dry run** leaves it empty.
+The **Operations** a **Reconciliation** decides to start, in the order they run: those its **Maintenance run assessments** find due. A **Dry run** leaves it empty, except for the operations a manual run asked for, which it still plans.
 _Avoid_: Plan (on its own)
+
+**Plan start**:
+What became of the start of a **Reconciliation**'s **Maintenance plan**: `pending` while its **Maintenance runs** are being started, then `started` (each due **Operation** names its run), `start_failed` (the runs could not be created or started) or `not_started` (the plan was given up before its start, because the table's reconciliation was stopping); `nothing_to_start` when the plan is empty: no **Maintenance run assessment** is due, the pass is a **Dry run** that no manual run asked for, or it is a **Skipped reconciliation**.
+_Avoid_: Result, started (as an **Assessment reason**), would start
 
 **Wake reason**:
 Why a **Reconciliation** ran: its schedule, a **Catalog commit**, a manual run, a request to reconcile now, the table becoming managed, a policy change, or the previous run finishing. One **Reconciliation** may have several.
@@ -153,7 +157,7 @@ How a maintenance policy says one **Operation** is done, as opposed to its **Des
 _Avoid_: Procedure arguments, settings
 
 **Dry run**:
-A maintenance policy setting under which a **Reconciliation** still makes its **Maintenance run assessments** but starts no **Maintenance run**.
+A maintenance policy setting under which a **Reconciliation** still makes its **Maintenance run assessments** but starts no **Maintenance run**, unless a manual run asked for it.
 
 ### Priority
 
