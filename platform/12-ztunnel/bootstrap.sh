@@ -11,7 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 log::on_success "ztunnel installed"
 log::on_failure "ztunnel installation failed"
 
-helm repo add istio https://istio-release.storage.googleapis.com/charts
+helm repo add --force-update istio https://blob.istio.io/istio-release/charts
 helm repo update istio
 
 helm upgrade --install ztunnel istio/ztunnel \
