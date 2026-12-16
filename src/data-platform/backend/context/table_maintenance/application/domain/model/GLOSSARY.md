@@ -35,8 +35,8 @@ An include or an exclude, with a pattern that a table's name must match.
 _Avoid_: Filter
 
 **Scan**:
-One pass of **Discovery** over a catalog (a **Catalog scan**) or over a namespace and the namespaces under it (a **Namespace scan**). A **Scan** that misses a table it knew asks for a **Catalog scan**, which alone can tell that the table is a **Dropped table** rather than one moved to another namespace.
-_Avoid_: Sync, crawl
+One pass of **Discovery** over a catalog (a **Catalog scan**), over a namespace and the namespaces under it (a **Namespace scan**), or over one table that a catalog event names (a **Table scan**). A catalog event only says where to look; the **Scan** reads the catalog and decides from what it finds. A **Scan** that misses a table it knew asks for a **Catalog scan**, which alone can tell that the table is a **Dropped table** rather than one moved to another namespace.
+_Avoid_: Sync, crawl, hint
 
 **Management decision**:
 A table's standing decision to be managed or not, with what decided it: the **Discovery policy**, its version and the **Discovery rule** that matched, or that no rule matched. A table with no **Discovery policy** above it has no deciding policy and is unmanaged.
@@ -65,12 +65,20 @@ One try at a **Maintenance run**. A failed attempt may be followed by another, p
 _Avoid_: Retry (for the first try), job
 
 **Reconciliation**:
-One pass over one table that compares it with the **Desired state** of its **Applied policy**, makes one **Maintenance run assessment** per **Operation**, and starts the **Maintenance runs** that are due.
-_Avoid_: Plan, check
+One pass over one table that compares it with the **Desired state** of its **Applied policy**, makes one **Maintenance run assessment** per **Operation**, and starts the **Maintenance runs** of its **Maintenance plan**.
+_Avoid_: Plan (for the reconciliation itself), check
 
 **Maintenance run assessment**:
-The judgement a **Reconciliation** makes for one **Operation**: whether a **Maintenance run** of it is due, and if not, why not (not needed, in **Cooldown**, off in the policy, **Needs attention**, or waiting for writes to stop). Whether a run then starts is not part of it.
+The judgement a **Reconciliation** makes for one **Operation**: whether a **Maintenance run** of it is due, and its **Assessment reason**. Whether a run then starts is not part of it.
 _Avoid_: Operation outcome, verdict, result
+
+**Assessment reason**:
+Why a **Maintenance run assessment** finds a run due or not. Due: `drifted` (the table is off its **Desired state**), `run_cooldown_elapsed` (an **Operation** with nothing to measure, whose **Cooldown** has passed) and `manually_requested`. Not due: `at_desired_state`, `in_run_cooldown` (the **Cooldown** after the last run has not passed), `in_failure_backoff` (the **Backoff** after failed runs has not passed), `needs_manual_intervention`, `not_in_policy`, `not_requested` (a manual run asked for other operations) and `waiting_for_writes` (a partition to compact is still being written).
+_Avoid_: Verdict, not needed, cooling down, off
+
+**Maintenance plan**:
+The **Operations** a **Reconciliation** decides to start, in the order they run: those its **Maintenance run assessments** find due. A **Dry run** leaves it empty.
+_Avoid_: Plan (on its own)
 
 **Wake reason**:
 Why a **Reconciliation** ran: its schedule, a **Catalog commit**, a manual run, a request to reconcile now, the table becoming managed, a policy change, or the previous run finishing. One **Reconciliation** may have several.
@@ -115,9 +123,9 @@ _Avoid_: Retry delay
 The wait between a failed **Attempt** and the next **Attempt** of the same **Maintenance run**.
 _Avoid_: Backoff
 
-**Needs attention**:
+**Needs manual intervention**:
 The state of an **Operation** on a table that maintenance cannot fix by itself, so it waits for a person. It ends with the next success, when a person asks for a **Maintenance run** of it, or when the **Applied policy** changes in any way.
-_Avoid_: Attention mark, stuck
+_Avoid_: Needs attention, attention mark, stuck
 
 ### Policies
 
@@ -154,5 +162,5 @@ How urgent a table's maintenance is, from P0, the most urgent, to P3, the defaul
 _Avoid_: Priority (on its own)
 
 **Run priority**:
-The urgency of one **Maintenance run**. It starts at the **Table priority**, and a person asking for a run can only raise it.
+The urgency of one **Maintenance run**. It is the **Table priority**, unless a person asking for a run names one: a run started for that request takes it, more or less urgent than the table's, while runs already started or waiting are only ever made more urgent by it.
 _Avoid_: Priority (on its own)

@@ -1,5 +1,7 @@
 # 3. Catalog events are hints; the catalog is the source of truth
 
+**2026-12-16:** the decision stands, but two details changed and the word "hint" is retired. One schedule, `table-discovery`, now starts a scan of every scanned catalog (KCL-117), not one schedule per catalog, and a known table is sent the table change `updated`, not a `table_updated` signal. What this ADR calls a table hint is a **Table scan** in the glossary, a scan of the one table a catalog event names; the code still says hint (`ProcessTableHint`) until KCL-119 renames it.
+
 Date: 2026-10-24
 
 Status: Accepted
