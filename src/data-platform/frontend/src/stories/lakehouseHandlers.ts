@@ -78,6 +78,7 @@ import {
   ordersSpecComparison,
   PARTITION_SCOPE_RUN,
   pendingRun,
+  PLAN_START_RECONCILIATIONS,
   PLATFORM_SETTINGS,
   POLICIES,
   POLICY_ATTACHMENTS,
@@ -158,7 +159,9 @@ export function lakehouseHandlers() {
     getGetPlatformSettingsMockHandler(PLATFORM_SETTINGS),
     // Every reconciliation of the story data by its id; any other id is gone.
     getGetTableReconciliationMockHandler(({ params }) => {
-      const record = RECONCILIATIONS.find((r) => r.reconciliation_id === params.reconciliationId);
+      const record = [...RECONCILIATIONS, ...PLAN_START_RECONCILIATIONS].find(
+        (r) => r.reconciliation_id === params.reconciliationId,
+      );
       if (record === undefined) {
         throw HttpResponse.json({ detail: `table reconciliation ${params.reconciliationId} not found` }, { status: 404 });
       }

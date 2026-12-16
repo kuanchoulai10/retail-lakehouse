@@ -47,6 +47,19 @@ const SETTINGS: PlatformSettingsApiResponse = {
       ],
     },
     {
+      key: "reconciliation_records",
+      title: "Reconciliation records",
+      items: [
+        {
+          key: "maintenance_reconciliation_retention_seconds",
+          label: "Reconciliation retention",
+          value: 86_400,
+          unit: "seconds",
+          description: "How long a table's reconciliations are kept; its latest one is always kept.",
+        },
+      ],
+    },
+    {
       key: "discovery",
       title: "Discovery",
       items: [
@@ -88,7 +101,7 @@ describe("PlatformSettingsPage", () => {
     renderPage();
     await screen.findByRole("region", { name: "Execution capacity" });
     const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(titles).toEqual(["Execution capacity", "Spark sizes", "Discovery"]);
+    expect(titles).toEqual(["Execution capacity", "Spark sizes", "Reconciliation records", "Discovery"]);
   });
 
   it("lists each setting's label, value with unit and description", async () => {
@@ -111,6 +124,18 @@ describe("PlatformSettingsPage", () => {
     const panel = await screen.findByRole("region", { name: "Execution capacity" });
     expect(within(panel).getByText("6 h")).toBeInTheDocument();
     expect(within(panel).getByText("21,600 seconds")).toBeInTheDocument();
+  });
+
+  it("shows how long reconciliations are kept in a group of its own", async () => {
+    stubCatalogApi({ [PATH]: () => jsonResponse(SETTINGS) });
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "Reconciliation records" });
+    expect(within(panel).getAllByRole("term").map((t) => t.textContent)).toEqual(["Reconciliation retention"]);
+    expect(within(panel).getByText("1 d")).toBeInTheDocument();
+    expect(within(panel).getByText("86,400 seconds")).toBeInTheDocument();
+    expect(
+      within(panel).getByText("How long a table's reconciliations are kept; its latest one is always kept."),
+    ).toBeInTheDocument();
   });
 
   it("sets values in the monospace face", async () => {

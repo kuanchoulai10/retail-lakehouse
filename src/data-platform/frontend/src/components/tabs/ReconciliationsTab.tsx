@@ -26,6 +26,7 @@ import {
   isManualRun,
   mainWakeText,
   policyLabel,
+  startedSomething,
 } from "@/components/tabs/reconciliationText";
 import { RunLink } from "@/components/tabs/RunLink";
 import { useOpenRecord } from "@/components/tabs/useOpenRecord";
@@ -55,9 +56,9 @@ function groupedByDay(records: TableReconciliationApiResponse[]): Day[] {
   return days;
 }
 
-// Consecutive reconciliations that started nothing and read the same fold into one line, so
-// hourly quiet passes or the skips of a paused table do not drown the ones that did something
-// (spec anti-goal). A different headline, or one that started something, breaks the fold.
+// Consecutive reconciliations with nothing to start and nothing due that read the same fold into one
+// line, so hourly quiet passes or the skips of a paused table do not drown the ones that did
+// something (spec anti-goal). A different headline, or any plan start but nothing to start, breaks the fold.
 function folded(records: TableReconciliationApiResponse[]): Line[] {
   const lines: Line[] = [];
   for (const record of records) {
@@ -69,16 +70,12 @@ function folded(records: TableReconciliationApiResponse[]): Line[] {
   return lines.map((line) => (line.kind === "fold" && line.records.length === 1 ? { kind: "record", record: line.records[0]! } : line));
 }
 
-// The run the line links to: only when exactly one operation started a run, since a timeline line holds
-// one action; the details list one link per operation.
+// The run the line links to: only when the plan started exactly one run, since a timeline line holds
+// one action; the details list one link per assessment.
 function onlyStartedRun(r: TableReconciliationApiResponse): string | null {
-  const runIds = r.operations.flatMap((op) => (op.result === "started" && op.run_id !== null ? [op.run_id] : []));
+  if (r.plan_start !== "started") return null;
+  const runIds = r.assessments.flatMap((a) => (a.run_id === null ? [] : [a.run_id]));
   return runIds.length === 1 ? runIds[0]! : null;
-}
-
-// Filled when the reconciliation started, or in dry run would have started, something.
-function startedSomething(r: TableReconciliationApiResponse): boolean {
-  return r.operations.some((op) => op.result === "started" || op.result === "would_start");
 }
 
 function RecordLine({ record, onOpen }: { record: TableReconciliationApiResponse; onOpen: () => void }) {

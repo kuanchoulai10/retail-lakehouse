@@ -4,7 +4,8 @@
  * Data Platform API
  * OpenAPI spec version: 0.1.0
  */
-import type { ReconciliationOperationApiResponse } from './reconciliationOperationApiResponse';
+import type { ReconciliationAssessmentApiResponse } from './reconciliationAssessmentApiResponse';
+import type { ReconciliationDriftedPartitionApiResponse } from './reconciliationDriftedPartitionApiResponse';
 import type { ReconciliationPolicyTargetApiResponse } from './reconciliationPolicyTargetApiResponse';
 import type { TableReconciliationApiResponseWakeReasons } from './tableReconciliationApiResponseWakeReasons';
 
@@ -12,17 +13,34 @@ import type { TableReconciliationApiResponseWakeReasons } from './tableReconcili
  * Describe one reconciliation of a table.
  */
 export interface TableReconciliationApiResponse {
+  /** One maintenance run assessment per operation, in execution order; empty for a skip. */
+  assessments: ReconciliationAssessmentApiResponse[];
+  /** The partitions off the desired state of compaction as of this reconciliation, and since when. */
+  drifted_partitions: ReconciliationDriftedPartitionApiResponse[];
+  /** Whether the policy it used is a dry run. */
   dry_run: boolean;
-  operations: ReconciliationOperationApiResponse[];
+  /** `planned` when the table was assessed, `skipped` when it was not. */
   outcome: string;
+  /** What became of the start of the maintenance plan: `pending` while its runs are being started, then `started`, `start_failed` or `not_started` (given up before its start); `nothing_to_start` when no assessment is due, a scheduled pass is a dry run, or the table was skipped. */
+  plan_start: string;
+  /** Whether the policy has been deleted since. */
   policy_deleted: boolean;
+  /** The mp- id of the maintenance policy the reconciliation used. */
   policy_id: string;
+  /** That policy's current name, or, when policy_deleted, the name it had when recorded. */
   policy_name: string;
+  /** Where that policy was attached; null for the platform default with nothing attached. */
   policy_target: ReconciliationPolicyTargetApiResponse | null;
+  /** The version of the policy the reconciliation used. */
   policy_version: number;
+  /** When the reconciliation ran. */
   reconciled_at: string;
+  /** The rc- id of the reconciliation. */
   reconciliation_id: string;
+  /** Why the table was skipped; set only when outcome is skipped. */
   skip_reason: string | null;
+  /** The Iceberg uuid of the table reconciled. */
   table_uuid: string;
+  /** What woke the table, each reason with how often it did. */
   wake_reasons: TableReconciliationApiResponseWakeReasons;
 }

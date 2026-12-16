@@ -302,9 +302,8 @@ def test_a_recorded_start_reaches_the_saved_reconciliation():
         .execute(ListTableReconciliationsUseCaseInput(table_uuid="u1"))
         .items
     )
-    assert [(op.operation, op.result, op.run_id) for op in listed.operations] == [
-        ("rewrite_data_files", "started", RUN_1)
-    ]
+    assert listed.plan_start == "started"
+    assert [(a.operation, a.run_id) for a in listed.assessments] == [("rewrite_data_files", RUN_1)]
 
 
 def test_record_start_activity_refuses_a_start_it_does_not_know_without_retry():

@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-  ReconciliationOperationApiResponse,
+  ReconciliationAssessmentApiResponse,
   TableReconciliationApiResponse,
 } from "../../api/generated/model";
 import { callsTo, stubCatalogApi, type StubbedCall } from "../../test/catalogApiStub";
@@ -17,12 +17,18 @@ function at(day: number, hour: number, minute = 42): string {
   return new Date(2026, 10, day, hour, minute).toISOString();
 }
 
-function op(overrides: Partial<ReconciliationOperationApiResponse>): ReconciliationOperationApiResponse {
+function op(overrides: Partial<ReconciliationAssessmentApiResponse>): ReconciliationAssessmentApiResponse {
+  const reason = overrides.reason ?? "at_desired_state";
   return {
     operation: "rewrite_manifests",
-    result: "not_needed",
+    reason,
+    due: ["drifted", "run_cooldown_elapsed", "manually_requested"].includes(reason),
     measurements: [],
     next_eligible_at: null,
+    last_run_at: null,
+    consecutive_failures: 0,
+    intervention_reason: null,
+    last_written_at: null,
     run_id: null,
     ...overrides,
   };
@@ -41,7 +47,7 @@ const QUIET_OPERATIONS = [
     operation: "expire_snapshots",
     measurements: [{ key: "expirable_snapshots", observed: 0, unit: "count", threshold: 1, comparison: ">=", met: false }],
   }),
-  op({ operation: "remove_orphan_files", result: "off" }),
+  op({ operation: "remove_orphan_files", reason: "not_in_policy" }),
 ];
 
 function quiet(id: string, reconciledAt: string): TableReconciliationApiResponse {
@@ -53,7 +59,9 @@ function quiet(id: string, reconciledAt: string): TableReconciliationApiResponse
     dry_run: false,
     outcome: "planned",
     skip_reason: null,
-    operations: QUIET_OPERATIONS,
+    assessments: QUIET_OPERATIONS,
+    drifted_partitions: [],
+    plan_start: "nothing_to_start",
     policy_id: DEFAULT_POLICY_ID,
     policy_name: "default",
     policy_deleted: false,
@@ -67,10 +75,12 @@ const RUN_ID = "mr-01kaa4zc9qf3v8d2m6xk0w7b1n";
 const STARTED: TableReconciliationApiResponse = {
   ...quiet("rec-started", at(10, 10)),
   wake_reasons: { catalog_commit: 3, schedule: 1 },
-  operations: [
+  plan_start: "started",
+  assessments: [
     op({
       operation: "remove_orphan_files",
-      result: "cooling_down",
+      reason: "in_run_cooldown",
+      last_run_at: new Date(2026, 10, 7, 3, 0).toISOString(),
       next_eligible_at: new Date(2026, 10, 14, 3, 0).toISOString(),
     }),
     op({
@@ -79,7 +89,7 @@ const STARTED: TableReconciliationApiResponse = {
     }),
     op({
       operation: "rewrite_data_files",
-      result: "started",
+      reason: "drifted",
       run_id: RUN_ID,
       measurements: [
         { key: "reducible_files", observed: 1240, unit: "count", threshold: 5, comparison: ">=", met: true },
@@ -87,17 +97,17 @@ const STARTED: TableReconciliationApiResponse = {
         { key: "qualifying_partitions", observed: 3, unit: "count", threshold: null, comparison: null, met: null },
       ],
     }),
-    op({ operation: "rewrite_manifests", result: "off" }),
+    op({ operation: "rewrite_manifests", reason: "not_in_policy" }),
   ],
 };
 
 const DRY_RUN: TableReconciliationApiResponse = {
   ...quiet("rec-dry", at(10, 2)),
   dry_run: true,
-  operations: [
+  assessments: [
     op({
       operation: "rewrite_data_files",
-      result: "would_start",
+      reason: "drifted",
       measurements: [{ key: "reducible_files", observed: 620, unit: "count", threshold: 5, comparison: ">=", met: true }],
     }),
     ...QUIET_OPERATIONS.slice(1),
@@ -210,7 +220,7 @@ describe("ReconciliationsTab", () => {
       ...quiet(id, at(10, hour)),
       outcome: "skipped",
       skip_reason: "not_found",
-      operations: [],
+      assessments: [],
     });
     stubList([...hours(10, 6, 7), skip("s5", 5), skip("s4", 4), skip("s3", 3), ...hours(10, 1, 2)]);
     renderTab();
@@ -250,7 +260,7 @@ describe("ReconciliationsTab", () => {
     expect(within(dialog).getByText(/Catalog commit × 3, Schedule/)).toBeInTheDocument();
   });
 
-  it("drawer lists operations in result order", async () => {
+  it("drawer lists assessments in reason order, each with its reason", async () => {
     const user = userEvent.setup();
     renderTab();
     const dialog = await openDrawer(user, /Started Rewrite data files/);
@@ -261,9 +271,12 @@ describe("ReconciliationsTab", () => {
       "Rewrite manifests",
     ]);
     const compaction = within(dialog).getByRole("region", { name: "Rewrite data files" });
-    expect(within(compaction).getByText("Started")).toBeInTheDocument();
+    expect(within(compaction).getByText("Drifted")).toBeInTheDocument();
+    expect(within(compaction).getByText("Run started.")).toBeInTheDocument();
     const orphan = within(dialog).getByRole("region", { name: "Remove orphan files" });
-    expect(within(orphan).getByText("Cooling down")).toBeInTheDocument();
+    expect(within(orphan).getByText("In run cooldown")).toBeInTheDocument();
+    expect(within(orphan).getByText("In run cooldown: last run Nov 7, 03:00, next eligible Nov 14, 03:00.")).toBeInTheDocument();
+    expect(within(orphan).queryByText(/^Run /)).not.toBeInTheDocument();
   });
 
   it("reason sentence cites only deciding measurements", async () => {
@@ -271,7 +284,9 @@ describe("ReconciliationsTab", () => {
     renderTab();
     const dialog = await openDrawer(user, /Started Rewrite data files/);
     const compaction = within(dialog).getByRole("region", { name: "Rewrite data files" });
-    expect(within(compaction).getByText("Because reducible files 1,240 across 3 partitions (needs ≥ 5 per partition).")).toBeInTheDocument();
+    expect(
+      within(compaction).getByText("Drifted from the desired state: reducible files 1,240 across 3 partitions (needs ≥ 5 per partition)."),
+    ).toBeInTheDocument();
     expect(within(compaction).queryByText(/target file size/i)).not.toBeInTheDocument();
   });
 
@@ -314,9 +329,9 @@ describe("ReconciliationsTab", () => {
     const TWO_RUNS: TableReconciliationApiResponse = {
       ...STARTED,
       reconciliation_id: "rec-two-runs",
-      operations: [
-        ...STARTED.operations.filter((o) => o.operation !== "expire_snapshots"),
-        op({ operation: "expire_snapshots", result: "started", run_id: EXPIRE_RUN_ID }),
+      assessments: [
+        ...STARTED.assessments.filter((o) => o.operation !== "expire_snapshots"),
+        op({ operation: "expire_snapshots", reason: "drifted", run_id: EXPIRE_RUN_ID }),
       ],
     };
     stubList([TWO_RUNS]);
@@ -338,6 +353,53 @@ describe("ReconciliationsTab", () => {
     expect(within(expiry).getByRole("link", { name: `Open maintenance run ${EXPIRE_RUN_ID}` })).toBeInTheDocument();
   });
 
+  it("a pending record reads as starting, links no run and breaks the fold", async () => {
+    const user = userEvent.setup();
+    const pending: TableReconciliationApiResponse = {
+      ...STARTED,
+      reconciliation_id: "rec-pending",
+      reconciled_at: at(10, 6, 50),
+      plan_start: "pending",
+      assessments: STARTED.assessments.map((a) => ({ ...a, run_id: null })),
+    };
+    stubList([...hours(10, 7, 9), pending, ...hours(10, 1, 6)]);
+    renderTab();
+    const day = await screen.findByRole("region", { name: "Reconciliations on Nov 10, 2026" });
+    const lines = within(day).getAllByRole("listitem").map((li) => li.textContent ?? "");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain("Starting Rewrite data files");
+    expect(lines.join(" ")).not.toMatch(/Would start/);
+    const row = screen.getByRole("button", { name: /^Starting Rewrite data files/ }).closest("li") as HTMLElement;
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+    expect(row.querySelector("[data-marker]")).toHaveAttribute("data-marker", "filled");
+    const dialog = await openDrawer(user, /^Starting Rewrite data files/);
+    const compaction = within(dialog).getByRole("region", { name: "Rewrite data files" });
+    expect(within(compaction).getByText("Run starting.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("link", { name: /^Open maintenance run/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["start_failed", "Could not start Rewrite data files", "The run could not be started."],
+    ["not_started", "Did not start Rewrite data files", "Not started: the plan was given up before its start."],
+  ])("a record whose plan start is %s keeps a line of its own and says so", async (planStart, title, start) => {
+    const user = userEvent.setup();
+    const record: TableReconciliationApiResponse = {
+      ...STARTED,
+      reconciliation_id: `rec-${planStart}`,
+      reconciled_at: at(10, 6, 50),
+      plan_start: planStart,
+      assessments: STARTED.assessments.map((a) => ({ ...a, run_id: null })),
+    };
+    stubList([...hours(10, 7, 9), record, ...hours(10, 1, 6)]);
+    renderTab();
+    const day = await screen.findByRole("region", { name: "Reconciliations on Nov 10, 2026" });
+    expect(within(day).getAllByRole("listitem")).toHaveLength(3);
+    const row = screen.getByRole("button", { name: new RegExp(`^${title}`) }).closest("li") as HTMLElement;
+    expect(row.querySelector("[data-marker]")).toHaveAttribute("data-marker", "outlined");
+    const dialog = await openDrawer(user, new RegExp(`^${title}`));
+    expect(within(within(dialog).getByRole("region", { name: "Rewrite data files" })).getByText(start)).toBeInTheDocument();
+  });
+
   it("draws an open timeline: a filled marker for what started, outlined for others, dashed for a fold", async () => {
     stubList([STARTED, quiet("rec-lone", at(10, 9)), { ...DRY_RUN, reconciled_at: at(10, 8) }, ...hours(10, 1, 3)]);
     renderTab();
@@ -355,10 +417,10 @@ describe("ReconciliationsTab", () => {
     ];
     const record: TableReconciliationApiResponse = {
       ...STARTED,
-      operations: [
-        ...STARTED.operations.filter((o) => o.operation !== "rewrite_manifests" && o.operation !== "expire_snapshots"),
+      assessments: [
+        ...STARTED.assessments.filter((o) => o.operation !== "rewrite_manifests" && o.operation !== "expire_snapshots"),
         op({ operation: "rewrite_manifests", measurements: deciding(false) }),
-        op({ operation: "expire_snapshots", measurements: deciding(true) }),
+        op({ operation: "expire_snapshots", reason: "in_run_cooldown", measurements: deciding(true) }),
       ],
     };
     stubList([record]);
@@ -461,7 +523,7 @@ describe("ReconciliationsTab", () => {
 
   describe("the open record in the url", () => {
     const OLD_ID = "rc-old";
-    const OLD = { ...quiet(OLD_ID, at(1, 8)), operations: STARTED.operations };
+    const OLD = { ...quiet(OLD_ID, at(1, 8)), plan_start: "started", assessments: STARTED.assessments };
 
     it("pressing a line sets ?reconciliation= and keeps the other parameters", async () => {
       const user = userEvent.setup();

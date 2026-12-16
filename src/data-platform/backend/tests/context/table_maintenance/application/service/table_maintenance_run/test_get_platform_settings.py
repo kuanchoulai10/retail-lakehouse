@@ -55,7 +55,7 @@ def _values(output: GetPlatformSettingsUseCaseOutput) -> dict[str, object]:
 
 
 def test_groups_follow_the_page_order_with_a_key_and_a_title():
-    """The settings come in five groups, each with a stable key and a title, in the order the page shows them."""
+    """The settings come in six groups, each with a stable key and a title, in the order the page shows them."""
     output = _output()
 
     assert [(g.key, g.title) for g in output.groups] == [
@@ -63,6 +63,7 @@ def test_groups_follow_the_page_order_with_a_key_and_a_title():
         ("compute_sizes", "Spark sizes"),
         ("cooldown_and_backoff", "Cooldown and backoff"),
         ("partition_selection", "Compaction partition selection"),
+        ("reconciliation_records", "Reconciliation records"),
         ("discovery", "Discovery"),
     ]
 
@@ -111,7 +112,6 @@ def test_platform_settings_list_the_cooldowns():
         ("maintenance_expire_snapshots_cooldown_seconds", "Expire snapshots cooldown", 180, "seconds"),
         ("maintenance_remove_orphan_files_interval_seconds", "Orphan file removal interval", 240, "seconds"),
         ("maintenance_failure_backoff_cap_seconds", "Failure backoff cap", 3600, "seconds"),
-        ("maintenance_reconciliation_retention_seconds", "Reconciliation retention", 86400, "seconds"),
     ]
     assert [i.description for i in output.groups[2].items][:4] == [
         "The least time between two runs of rewrite data files on one table.",
@@ -130,6 +130,7 @@ def test_platform_settings_list_partition_selection():
         "compute_sizes",
         "cooldown_and_backoff",
         "partition_selection",
+        "reconciliation_records",
         "discovery",
     ]
     assert groups[3].title == "Compaction partition selection"
@@ -175,7 +176,7 @@ def test_discovery_reports_its_one_setting():
     """The discovery scan interval has a group of its own."""
     output = _output(discovery_interval_seconds=60)
 
-    assert [(i.key, i.value, i.unit) for i in output.groups[4].items] == [("discovery_interval_seconds", 60, "seconds")]
+    assert [(i.key, i.value, i.unit) for i in output.groups[5].items] == [("discovery_interval_seconds", 60, "seconds")]
 
 
 def test_values_follow_the_settings_they_were_built_from():
@@ -230,6 +231,22 @@ def test_the_attempt_limits_say_what_the_queue_wait_counts_toward():
         "How long one attempt may wait in its Volcano queue before it is stopped; its operation then waits for the "
         "next plan."
     )
+
+
+def test_the_reconciliation_retention_has_a_group_of_its_own():
+    """The retention is neither a cooldown nor a backoff: it is the one setting of the reconciliation records group."""
+    group = _output(reconciliation_retention_seconds=7200).groups[4]
+
+    assert (group.key, group.title) == ("reconciliation_records", "Reconciliation records")
+    assert [(i.key, i.label, i.value, i.unit, i.description) for i in group.items] == [
+        (
+            "maintenance_reconciliation_retention_seconds",
+            "Reconciliation retention",
+            7200,
+            "seconds",
+            "How long a table's reconciliations are kept; its latest one is always kept.",
+        )
+    ]
 
 
 def test_the_reconciliation_retention_follows_the_settings():

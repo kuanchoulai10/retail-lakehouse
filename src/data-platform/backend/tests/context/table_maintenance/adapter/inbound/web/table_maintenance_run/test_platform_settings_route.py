@@ -122,7 +122,7 @@ def test_the_route_has_its_own_openapi_tag():
 
 
 def test_platform_settings_route_lists_partition_selection():
-    """The five groups the service builds reach the client, the compaction partition selection before discovery."""
+    """The six groups the service builds reach the client, the reconciliation records just before discovery."""
     settings = PlatformSettings(
         attempt_deadline_seconds=21600,
         max_attempts=3,
@@ -150,6 +150,7 @@ def test_platform_settings_route_lists_partition_selection():
         "compute_sizes",
         "cooldown_and_backoff",
         "partition_selection",
+        "reconciliation_records",
         "discovery",
     ]
     assert [(i["key"], i["value"], i["unit"]) for i in groups[3]["items"]] == [
@@ -157,6 +158,6 @@ def test_platform_settings_route_lists_partition_selection():
         ("maintenance_compaction_quiet_seconds", 120, "seconds"),
         ("maintenance_compaction_max_quiet_wait_seconds", 3600, "seconds"),
     ]
-    assert ("maintenance_reconciliation_retention_seconds", 86400, "seconds") in [
-        (i["key"], i["value"], i["unit"]) for i in groups[2]["items"]
+    assert [(i["key"], i["value"], i["unit"]) for i in groups[4]["items"]] == [
+        ("maintenance_reconciliation_retention_seconds", 86400, "seconds")
     ]

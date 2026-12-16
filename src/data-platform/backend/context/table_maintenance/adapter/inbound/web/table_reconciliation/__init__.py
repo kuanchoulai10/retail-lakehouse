@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from context.table_maintenance.adapter.inbound.web.table_reconciliation.dto import (
+    ReconciliationAssessmentApiResponse,
+    ReconciliationDriftedPartitionApiResponse,
     ReconciliationMeasurementApiResponse,
-    ReconciliationOperationApiResponse,
     ReconciliationPolicyTargetApiResponse,
     TableReconciliationApiResponse,
 )
@@ -14,7 +15,8 @@ from context.table_maintenance.adapter.inbound.web.table_reconciliation.router i
 
 __all__ = [
     "ReconciliationMeasurementApiResponse",
-    "ReconciliationOperationApiResponse",
+    "ReconciliationAssessmentApiResponse",
+    "ReconciliationDriftedPartitionApiResponse",
     "ReconciliationPolicyTargetApiResponse",
     "TableReconciliationApiResponse",
     "router",

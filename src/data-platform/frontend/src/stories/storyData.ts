@@ -20,7 +20,7 @@ import type {
   PlatformSettingsApiResponse,
   PlatformSettingsGroupApiResponse,
   PolicyTargetApiResponse,
-  ReconciliationOperationApiResponse,
+  ReconciliationAssessmentApiResponse,
   ScannedCatalogsApiResponse,
   SchemaFieldComparisonApiResponse,
   TableApiResponse,
@@ -983,33 +983,49 @@ export const SCANNED_CATALOGS: ScannedCatalogsApiResponse = {
   catalogs: [{ catalog: "iceberg", last_discovered_at: "2026-11-09T08:10:00Z", failure: null }],
 };
 
-const QUIET_OPERATIONS: ReconciliationOperationApiResponse[] = [
-  {
-    operation: "rewrite_data_files",
-    result: "not_needed",
+// One maintenance run assessment of the story data; the evidence a reason does not use stays empty.
+function assessment(
+  operation: string,
+  reason: string,
+  overrides: Partial<ReconciliationAssessmentApiResponse> = {},
+): ReconciliationAssessmentApiResponse {
+  return {
+    operation,
+    reason,
+    due: ["drifted", "run_cooldown_elapsed", "manually_requested"].includes(reason),
+    measurements: [],
+    next_eligible_at: null,
+    last_run_at: null,
+    consecutive_failures: 0,
+    intervention_reason: null,
+    last_written_at: null,
+    run_id: null,
+    ...overrides,
+  };
+}
+
+const TARGET_FILE_SIZE = { key: "target_file_size", observed: 134217728, unit: "bytes", threshold: null, comparison: null, met: null };
+
+function context(key: string, observed: number) {
+  return { key, observed, unit: "count", threshold: null, comparison: null, met: null };
+}
+
+const QUIET_OPERATIONS: ReconciliationAssessmentApiResponse[] = [
+  assessment("rewrite_data_files", "at_desired_state", {
     measurements: [
       { key: "reducible_files", observed: 0, unit: "count", threshold: 5, comparison: ">=", met: false },
-      { key: "target_file_size", observed: 134217728, unit: "bytes", threshold: null, comparison: null, met: null },
-      { key: "qualifying_partitions", observed: 0, unit: "count", threshold: null, comparison: null, met: null },
+      TARGET_FILE_SIZE,
+      context("qualifying_partitions", 0),
     ],
-    next_eligible_at: null,
-    run_id: null,
-  },
-  {
-    operation: "rewrite_manifests",
-    result: "not_needed",
+    last_run_at: "2026-11-09T22:10:00Z",
+  }),
+  assessment("rewrite_manifests", "at_desired_state", {
     measurements: [{ key: "small_manifests", observed: 12, unit: "count", threshold: 20, comparison: ">=", met: false }],
-    next_eligible_at: null,
-    run_id: null,
-  },
-  {
-    operation: "expire_snapshots",
-    result: "not_needed",
+  }),
+  assessment("expire_snapshots", "at_desired_state", {
     measurements: [{ key: "expirable_snapshots", observed: 0, unit: "count", threshold: 1, comparison: ">=", met: false }],
-    next_eligible_at: null,
-    run_id: null,
-  },
-  { operation: "remove_orphan_files", result: "off", measurements: [], next_eligible_at: null, run_id: null },
+  }),
+  assessment("remove_orphan_files", "not_in_policy"),
 ];
 
 function reconciliation(
@@ -1025,7 +1041,9 @@ function reconciliation(
     dry_run: false,
     outcome: "planned",
     skip_reason: null,
-    operations: QUIET_OPERATIONS,
+    assessments: QUIET_OPERATIONS,
+    drifted_partitions: [],
+    plan_start: "nothing_to_start",
     policy_id: DEFAULT_POLICY_ID,
     policy_name: "default",
     policy_deleted: false,
@@ -1037,6 +1055,38 @@ function reconciliation(
 
 export const SCHEDULED_RECONCILIATION_ID = "rc-01m72gst60f5grrcwpsxv0365q";
 
+// The three partitions of orders off the desired state of compaction, the oldest drifted first.
+const ORDERS_DRIFTED_PARTITIONS = [
+  { spec_id: 0, values: ["eu", 20410], since: "2026-11-08T22:42:00Z" },
+  { spec_id: 0, values: ["us", 20411], since: "2026-11-09T21:42:00Z" },
+  { spec_id: 1, values: ["apac", null], since: "2026-11-10T09:42:00Z" },
+];
+
+// The compaction the scheduled reconciliation found drifted, before what became of its run.
+const DRIFTED_COMPACTION = assessment("rewrite_data_files", "drifted", {
+  measurements: [
+    { key: "reducible_files", observed: 1240, unit: "count", threshold: 5, comparison: ">=", met: true },
+    TARGET_FILE_SIZE,
+    context("qualifying_partitions", 3),
+  ],
+  last_run_at: "2026-11-09T22:10:00Z",
+});
+
+function scheduledAssessments(compactionRunId: string | null): ReconciliationAssessmentApiResponse[] {
+  return [
+    { ...DRIFTED_COMPACTION, run_id: compactionRunId },
+    assessment("rewrite_manifests", "at_desired_state", {
+      measurements: [{ key: "small_manifests", observed: 18, unit: "count", threshold: 20, comparison: ">=", met: false }],
+    }),
+    assessment("expire_snapshots", "in_run_cooldown", {
+      measurements: [{ key: "expirable_snapshots", observed: 312, unit: "count", threshold: 1, comparison: ">=", met: true }],
+      last_run_at: "2026-11-07T03:00:00Z",
+      next_eligible_at: "2026-11-14T03:00:00Z",
+    }),
+    assessment("remove_orphan_files", "not_in_policy"),
+  ];
+}
+
 // Newest first, as the API returns them: a run started by catalog commits, four quiet hourly
 // passes that fold into one line, a dry run that would have compacted, a paused skip, a run capped
 // to 10 of 25 partitions and a compaction waiting for writes.
@@ -1047,34 +1097,9 @@ export const RECONCILIATIONS: TableReconciliationApiResponse[] = [
     policy_name: "retail-nightly",
     policy_version: 4,
     policy_target: { type: "namespace", path: ["iceberg", "retail"] },
-    operations: [
-      {
-        operation: "rewrite_data_files",
-        result: "started",
-        measurements: [
-          { key: "reducible_files", observed: 1240, unit: "count", threshold: 5, comparison: ">=", met: true },
-          { key: "target_file_size", observed: 134217728, unit: "bytes", threshold: null, comparison: null, met: null },
-          { key: "qualifying_partitions", observed: 3, unit: "count", threshold: null, comparison: null, met: null },
-        ],
-        next_eligible_at: null,
-        run_id: SCHEDULED_RUN_ID,
-      },
-      {
-        operation: "rewrite_manifests",
-        result: "not_needed",
-        measurements: [{ key: "small_manifests", observed: 18, unit: "count", threshold: 20, comparison: ">=", met: false }],
-        next_eligible_at: null,
-        run_id: null,
-      },
-      {
-        operation: "expire_snapshots",
-        result: "cooling_down",
-        measurements: [{ key: "expirable_snapshots", observed: 312, unit: "count", threshold: 1, comparison: ">=", met: true }],
-        next_eligible_at: "2026-11-14T03:00:00Z",
-        run_id: null,
-      },
-      { operation: "remove_orphan_files", result: "off", measurements: [], next_eligible_at: null, run_id: null },
-    ],
+    plan_start: "started",
+    assessments: scheduledAssessments(SCHEDULED_RUN_ID),
+    drifted_partitions: ORDERS_DRIFTED_PARTITIONS,
   }),
   reconciliation("rc-01m72dbyj0estvsettdm9dkcmx", "2026-11-10T09:42:00Z"),
   reconciliation("rc-01m729y2y0ecz8089c4t29a30p", "2026-11-10T08:42:00Z"),
@@ -1082,62 +1107,92 @@ export const RECONCILIATIONS: TableReconciliationApiResponse[] = [
   reconciliation("rc-01m7232bp0fhwtjqjqm50mws3n", "2026-11-10T06:42:00Z"),
   reconciliation("rc-01m71zmg20etj8d09t7kday4n5", "2026-11-10T05:42:00Z", {
     dry_run: true,
-    operations: [
-      {
-        operation: "rewrite_data_files",
-        result: "would_start",
+    assessments: [
+      assessment("rewrite_data_files", "drifted", {
         measurements: [
           { key: "reducible_files", observed: 620, unit: "count", threshold: 5, comparison: ">=", met: true },
-          { key: "target_file_size", observed: 134217728, unit: "bytes", threshold: null, comparison: null, met: null },
-          { key: "qualifying_partitions", observed: 2, unit: "count", threshold: null, comparison: null, met: null },
+          TARGET_FILE_SIZE,
+          context("qualifying_partitions", 2),
         ],
-        next_eligible_at: null,
-        run_id: null,
-      },
+      }),
       ...QUIET_OPERATIONS.slice(1),
     ],
+    drifted_partitions: ORDERS_DRIFTED_PARTITIONS.slice(0, 2),
   }),
   reconciliation("rc-01m71w6me0ev18xh0hgdd2hvf2", "2026-11-10T04:42:00Z", {
     wake_reasons: { policy_changed: 1 },
     outcome: "skipped",
     skip_reason: "not_found",
-    operations: [],
+    assessments: [],
   }),
   reconciliation("rc-01m71tq3k0eq5n6a4mzv2r8b1c", "2026-11-10T03:42:00Z", {
-    operations: [
-      {
-        operation: "rewrite_data_files",
-        result: "started",
+    plan_start: "started",
+    assessments: [
+      assessment("rewrite_data_files", "drifted", {
         measurements: [
           { key: "reducible_files", observed: 1240, unit: "count", threshold: 5, comparison: ">=", met: true },
-          { key: "target_file_size", observed: 134217728, unit: "bytes", threshold: null, comparison: null, met: null },
-          { key: "qualifying_partitions", observed: 25, unit: "count", threshold: null, comparison: null, met: null },
-          { key: "selected_partitions", observed: 10, unit: "count", threshold: null, comparison: null, met: null },
-          { key: "waiting_partitions", observed: 3, unit: "count", threshold: null, comparison: null, met: null },
+          TARGET_FILE_SIZE,
+          context("qualifying_partitions", 25),
+          context("selected_partitions", 10),
+          context("waiting_partitions", 3),
         ],
-        next_eligible_at: null,
         run_id: PARTITION_SCOPE_RUN_ID,
-      },
-      ...QUIET_OPERATIONS.slice(1),
+      }),
+      assessment("rewrite_manifests", "in_failure_backoff", {
+        measurements: [{ key: "small_manifests", observed: 42, unit: "count", threshold: 20, comparison: ">=", met: true }],
+        last_run_at: "2026-11-10T01:30:00Z",
+        next_eligible_at: "2026-11-10T13:30:00Z",
+        consecutive_failures: 2,
+      }),
+      ...QUIET_OPERATIONS.slice(2),
     ],
   }),
   reconciliation("rc-01m71qa8d0e9w2xh7fs5tj4n6y", "2026-11-10T02:42:00Z", {
-    operations: [
-      {
-        operation: "rewrite_data_files",
-        result: "waiting_for_writes",
+    assessments: [
+      assessment("rewrite_data_files", "waiting_for_writes", {
         measurements: [
           { key: "reducible_files", observed: 620, unit: "count", threshold: 5, comparison: ">=", met: true },
-          { key: "target_file_size", observed: 134217728, unit: "bytes", threshold: null, comparison: null, met: null },
-          { key: "qualifying_partitions", observed: 2, unit: "count", threshold: null, comparison: null, met: null },
-          { key: "selected_partitions", observed: 0, unit: "count", threshold: null, comparison: null, met: null },
-          { key: "waiting_partitions", observed: 2, unit: "count", threshold: null, comparison: null, met: null },
+          TARGET_FILE_SIZE,
+          context("qualifying_partitions", 2),
+          context("selected_partitions", 0),
+          context("waiting_partitions", 2),
         ],
+        last_written_at: "2026-11-10T02:41:00Z",
         next_eligible_at: "2026-11-10T02:47:00Z",
-        run_id: null,
-      },
+      }),
       ...QUIET_OPERATIONS.slice(1),
     ],
+    drifted_partitions: ORDERS_DRIFTED_PARTITIONS.slice(0, 2),
+  }),
+];
+
+export const STARTING_RECONCILIATION_ID = "rc-01m72m7m00f1a2b3c4d5e6f7g8";
+export const START_FAILED_RECONCILIATION_ID = "rc-01m72m7m00f1a2b3c4d5e6f7g9";
+export const NOT_STARTED_RECONCILIATION_ID = "rc-01m72m7m00f1a2b3c4d5e6f7ga";
+
+// The scheduled reconciliation as each plan start left it while its run had not started: still
+// being started (an expire snapshots that needs manual intervention beside it), refused, and given up.
+export const PLAN_START_RECONCILIATIONS: TableReconciliationApiResponse[] = [
+  reconciliation(STARTING_RECONCILIATION_ID, "2026-11-10T11:42:00Z", {
+    plan_start: "pending",
+    assessments: [
+      ...scheduledAssessments(null).filter((a) => a.operation !== "expire_snapshots"),
+      assessment("expire_snapshots", "needs_manual_intervention", {
+        intervention_reason: "out of memory at size L",
+        last_run_at: "2026-11-10T09:00:00Z",
+      }),
+    ],
+    drifted_partitions: ORDERS_DRIFTED_PARTITIONS,
+  }),
+  reconciliation(START_FAILED_RECONCILIATION_ID, "2026-11-10T10:42:00Z", {
+    plan_start: "start_failed",
+    assessments: scheduledAssessments(null),
+    drifted_partitions: ORDERS_DRIFTED_PARTITIONS,
+  }),
+  reconciliation(NOT_STARTED_RECONCILIATION_ID, "2026-11-10T09:42:00Z", {
+    plan_start: "not_started",
+    assessments: scheduledAssessments(null),
+    drifted_partitions: ORDERS_DRIFTED_PARTITIONS,
   }),
 ];
 
@@ -1293,7 +1348,7 @@ function group(key: string, title: string, items: PlatformSettingApiResponse[]):
   return { key, title, items };
 }
 
-// The platform's settings as the API words them: five groups of facts the deployment sets, with the
+// The platform's settings as the API words them: six groups of facts the deployment sets, with the
 // values the chart defaults to.
 export const PLATFORM_SETTINGS: PlatformSettingsApiResponse = {
   groups: [
@@ -1344,6 +1399,10 @@ export const PLATFORM_SETTINGS: PlatformSettingsApiResponse = {
         "A partition written more recently than this waits for a later check, so compaction does not race its writers."),
       setting("maintenance_compaction_max_quiet_wait_seconds", "Longest wait for quiet", 3600, "seconds",
         "A partition over its target for this long is compacted even while it is still being written."),
+    ]),
+    group("reconciliation_records", "Reconciliation records", [
+      setting("maintenance_reconciliation_retention_seconds", "Reconciliation retention", 86400, "seconds",
+        "How long a table's reconciliations are kept; its latest one is always kept."),
     ]),
     group("discovery", "Discovery", [
       setting("discovery_interval_seconds", "Scan interval", 600, "seconds",

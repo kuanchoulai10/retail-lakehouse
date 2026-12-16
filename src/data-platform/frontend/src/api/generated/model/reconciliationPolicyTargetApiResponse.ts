@@ -9,6 +9,8 @@
  * Describe where the policy a reconciliation used was attached.
  */
 export interface ReconciliationPolicyTargetApiResponse {
+  /** The place's path, catalog first. */
   path: string[];
+  /** The kind of place: `catalog`, `namespace` or `table`. */
   type: string;
 }

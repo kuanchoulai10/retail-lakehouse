@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from context.table_maintenance.application.domain.model.shared import (
     AssessmentReason,
+    DriftedPartition,
     MaintenanceOperation,
     Measurement,
     MeasurementComparison,
@@ -55,15 +56,21 @@ RUN_2 = "mr-00000000000000000000000002"
 NIGHTLY = TableMaintenancePolicyId("mp-00000000000000000000000004")
 
 
-def _reconciliation(
-    rec_id: str, at: datetime, table: str = "t-1", assessments: tuple[MaintenanceRunAssessment, ...] | None = None
+def _reconciliation(  # noqa: PLR0913
+    rec_id: str,
+    at: datetime,
+    table: str = "t-1",
+    assessments: tuple[MaintenanceRunAssessment, ...] | None = None,
+    drifted_partitions: tuple[DriftedPartition, ...] = (),
+    *,
+    dry_run: bool = False,
 ) -> TableReconciliation:
     return TableReconciliation.record(
         id=TableReconciliationId(rec_id),
         table_uuid=TableId(table),
         reconciled_at=at,
         wake_reasons={WakeReason.SCHEDULE: 1},
-        dry_run=False,
+        dry_run=dry_run,
         outcome=ReconciliationOutcome.PLANNED,
         skip_reason=None,
         assessments=assessments
@@ -83,7 +90,7 @@ def _reconciliation(
                 ),
             )
         ],
-        drifted_partitions=(),
+        drifted_partitions=drifted_partitions,
         policy_id=NIGHTLY,
         policy_name=TableMaintenancePolicyName(value="nightly"),
         policy_version=4,
@@ -168,12 +175,12 @@ def test_context_measurement_has_null_threshold_and_met() -> None:
     """A context measurement carries null threshold, comparison and met."""
     body = _client(_reconciliation(FIRST, NOW)).get("/v1/tables/t-1/reconciliations").json()[0]
 
-    operation = body["operations"][0]
-    assert operation["operation"] == "rewrite_data_files"
-    assert operation["result"] == "not_needed"
-    assert "combine" not in operation
-    assert operation["next_eligible_at"] is None
-    condition, context = operation["measurements"]
+    assessment = body["assessments"][0]
+    assert assessment["operation"] == "rewrite_data_files"
+    assert assessment["reason"] == "at_desired_state"
+    assert assessment["due"] is False
+    assert assessment["next_eligible_at"] is None
+    condition, context = assessment["measurements"]
     assert (condition["threshold"], condition["comparison"], condition["met"]) == (10, ">=", False)
     assert context == {
         "key": "data_bytes",
@@ -185,31 +192,126 @@ def test_context_measurement_has_null_threshold_and_met() -> None:
     }
     assert body["wake_reasons"] == {"schedule": 1}
     assert body["outcome"] == "planned"
-    assert operation["run_id"] is None
+    assert assessment["run_id"] is None
     assert "run_id" not in body
 
 
-def test_the_api_shows_the_run_on_each_operation() -> None:
-    """A started operation shows the mr- id of its run; a record has no run id of its own."""
+def test_a_reconciliation_answers_reasons_evidence_and_plan_start() -> None:
+    """Each assessment answers its reason, whether it is due and its evidence; the record answers its plan start."""
+    last_run, next_eligible, written = NOW - timedelta(hours=1), NOW + timedelta(hours=3), NOW - timedelta(minutes=2)
+    assessments = (
+        MaintenanceRunAssessment(
+            operation=MaintenanceOperation.REWRITE_DATA_FILES,
+            reason=AssessmentReason.WAITING_FOR_WRITES,
+            next_eligible_at=NOW + timedelta(minutes=5),
+            last_written_at=written,
+        ),
+        MaintenanceRunAssessment(
+            operation=MaintenanceOperation.REWRITE_MANIFESTS,
+            reason=AssessmentReason.IN_FAILURE_BACKOFF,
+            next_eligible_at=next_eligible,
+            last_run_at=last_run,
+            consecutive_failures=3,
+        ),
+        MaintenanceRunAssessment(
+            operation=MaintenanceOperation.EXPIRE_SNAPSHOTS,
+            reason=AssessmentReason.NEEDS_MANUAL_INTERVENTION,
+            last_run_at=last_run,
+            intervention_reason="out of memory at size L",
+        ),
+    )
+
+    body = _client(_reconciliation(FIRST, NOW, assessments=assessments)).get("/v1/tables/t-1/reconciliations").json()[0]
+
+    assert body["plan_start"] == "nothing_to_start"
+    assert "operations" not in body
+    waiting, backoff, intervention = body["assessments"]
+    assert "result" not in waiting
+    assert (waiting["reason"], waiting["due"], waiting["last_written_at"]) == (
+        "waiting_for_writes",
+        False,
+        written.isoformat().replace("+00:00", "Z"),
+    )
+    assert (
+        backoff["reason"],
+        backoff["consecutive_failures"],
+        backoff["last_run_at"],
+        backoff["next_eligible_at"],
+    ) == (
+        "in_failure_backoff",
+        3,
+        last_run.isoformat().replace("+00:00", "Z"),
+        next_eligible.isoformat().replace("+00:00", "Z"),
+    )
+    assert (intervention["reason"], intervention["intervention_reason"]) == (
+        "needs_manual_intervention",
+        "out of memory at size L",
+    )
+    assert (intervention["last_written_at"], intervention["consecutive_failures"]) == (None, 0)
+
+
+def test_a_reconciliation_answers_its_drifted_partitions() -> None:
+    """The record answers each drifted partition by its spec id and values, and since when it drifted."""
+    since = NOW - timedelta(days=2)
+    drifted = (
+        DriftedPartition(spec_id=0, values=("eu", 20412), since=since),
+        DriftedPartition(spec_id=1, values=(None, True, 1.5), since=NOW),
+    )
+
+    body = (
+        _client(_reconciliation(FIRST, NOW, drifted_partitions=drifted)).get("/v1/tables/t-1/reconciliations").json()[0]
+    )
+
+    assert body["drifted_partitions"] == [
+        {"spec_id": 0, "values": ["eu", 20412], "since": since.isoformat().replace("+00:00", "Z")},
+        {"spec_id": 1, "values": [None, True, 1.5], "since": NOW.isoformat().replace("+00:00", "Z")},
+    ]
+
+
+def test_a_started_assessment_answers_its_run_id() -> None:
+    """A started plan's due assessments answer the mr- id of their run; a plan not started yet answers none."""
     due = tuple(
         MaintenanceRunAssessment(operation=operation, reason=AssessmentReason.DRIFTED)
         for operation in (MaintenanceOperation.REWRITE_DATA_FILES, MaintenanceOperation.EXPIRE_SNAPSHOTS)
     )
-    reconciliation = _reconciliation(FIRST, NOW, assessments=due)
-    reconciliation.record_start(
+    started = _reconciliation(FIRST, NOW, assessments=due)
+    started.record_start(
         {
             MaintenanceOperation.REWRITE_DATA_FILES: TableMaintenanceRunId(RUN_1),
             MaintenanceOperation.EXPIRE_SNAPSHOTS: TableMaintenanceRunId(RUN_2),
         }
     )
+    pending = _reconciliation(SECOND, NOW - timedelta(hours=1), assessments=due)
 
-    body = _client(reconciliation).get("/v1/tables/t-1/reconciliations").json()[0]
+    started_body, pending_body = _client(started, pending).get("/v1/tables/t-1/reconciliations").json()
 
-    assert [(o["operation"], o["run_id"]) for o in body["operations"]] == [
-        ("rewrite_data_files", RUN_1),
-        ("expire_snapshots", RUN_2),
+    assert started_body["plan_start"] == "started"
+    assert [(a["operation"], a["due"], a["run_id"]) for a in started_body["assessments"]] == [
+        ("rewrite_data_files", True, RUN_1),
+        ("expire_snapshots", True, RUN_2),
     ]
-    assert "run_id" not in body
+    assert pending_body["plan_start"] == "pending"
+    assert [a["run_id"] for a in pending_body["assessments"]] == [None, None]
+    assert "run_id" not in started_body
+
+
+def test_a_dry_run_with_due_assessments_has_nothing_to_start() -> None:
+    """A scheduled dry run keeps its due assessments due but starts nothing."""
+    due = (
+        MaintenanceRunAssessment(operation=MaintenanceOperation.REWRITE_DATA_FILES, reason=AssessmentReason.DRIFTED),
+    )
+
+    body = (
+        _client(_reconciliation(FIRST, NOW, assessments=due, dry_run=True))
+        .get("/v1/tables/t-1/reconciliations")
+        .json()[0]
+    )
+
+    assert (body["plan_start"], body["assessments"][0]["due"], body["assessments"][0]["run_id"]) == (
+        "nothing_to_start",
+        True,
+        None,
+    )
 
 
 def test_response_names_the_policy_used() -> None:

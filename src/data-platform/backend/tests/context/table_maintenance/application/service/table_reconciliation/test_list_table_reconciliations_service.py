@@ -8,6 +8,7 @@ import pytest
 
 from context.table_maintenance.application.domain.model.shared import (
     AssessmentReason,
+    DriftedPartition,
     MaintenanceOperation,
     TableId,
     TableMaintenancePolicyId,
@@ -27,6 +28,7 @@ from context.table_maintenance.application.domain.model.table_reconciliation imp
 )
 from context.table_maintenance.application.port.inbound.table_reconciliation import (
     ListTableReconciliationsUseCaseInput,
+    ListTableReconciliationsUseCaseOutput,
 )
 from context.table_maintenance.application.service.table_reconciliation import (
     ListTableReconciliationsService,
@@ -47,7 +49,7 @@ NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 
 
 def test_maps_a_recorded_reconciliation_to_plain_items() -> None:
-    """Enums become strings, measurements carry met, each operation's run_id is a string."""
+    """Enums become strings, measurements carry met, each assessment's run_id is a string."""
     repo = InMemoryTableReconciliationsRepo()
     saved_reconciliation(repo)
 
@@ -58,13 +60,19 @@ def test_maps_a_recorded_reconciliation_to_plain_items() -> None:
     (item,) = output.items
     assert (item.reconciliation_id, item.outcome) == (REC_1, "planned")
     assert item.wake_reasons == {"schedule": 1}
-    operation = item.operations[0]
-    assert (operation.operation, operation.result, operation.run_id) == ("rewrite_data_files", "started", RUN_1)
-    assert [(m.key, m.met) for m in operation.measurements] == [("small_files", True), ("data_bytes", None)]
+    assert item.plan_start == "started"
+    assessment = item.assessments[0]
+    assert (assessment.operation, assessment.reason, assessment.due, assessment.run_id) == (
+        "rewrite_data_files",
+        "drifted",
+        True,
+        RUN_1,
+    )
+    assert [(m.key, m.met) for m in assessment.measurements] == [("small_files", True), ("data_bytes", None)]
 
 
-def test_list_shows_the_run_of_each_operation() -> None:
-    """Each started operation lists its own run; an operation that did not start lists none."""
+def test_list_shows_the_run_of_each_assessment() -> None:
+    """Each due assessment of a started plan lists its own run; one that is not due lists none."""
     repo = InMemoryTableReconciliationsRepo()
     assessments = (
         _assessment(MaintenanceOperation.REWRITE_DATA_FILES, AssessmentReason.DRIFTED),
@@ -81,7 +89,7 @@ def test_list_shows_the_run_of_each_operation() -> None:
         .items
     )
 
-    assert [(o.operation, o.run_id) for o in item.operations] == [
+    assert [(a.operation, a.run_id) for a in item.assessments] == [
         ("rewrite_data_files", RUN_1),
         ("rewrite_manifests", None),
         ("expire_snapshots", RUN_2),
@@ -174,13 +182,18 @@ def _assessment(operation: MaintenanceOperation, reason: AssessmentReason) -> Ma
     return MaintenanceRunAssessment(operation=operation, reason=reason)
 
 
-def _listed_results(repo: InMemoryTableReconciliationsRepo) -> list[tuple[str, str, str | None]]:
+def _listed(repo: InMemoryTableReconciliationsRepo) -> ListTableReconciliationsUseCaseOutput.TableReconciliation:
     (item,) = (
         ListTableReconciliationsService(repo, InMemoryTableMaintenancePoliciesRepo())
         .execute(ListTableReconciliationsUseCaseInput(table_uuid="table-1"))
         .items
     )
-    return [(o.operation, o.result, o.run_id) for o in item.operations]
+    return item
+
+
+def _plan_start_and_runs(repo: InMemoryTableReconciliationsRepo) -> tuple[str, list[str | None]]:
+    item = _listed(repo)
+    return item.plan_start, [a.run_id for a in item.assessments]
 
 
 def _pending_reconciliation() -> TableReconciliation:
@@ -205,46 +218,111 @@ def _pending_reconciliation() -> TableReconciliation:
     )
 
 
-def test_a_due_assessment_lists_the_result_of_its_plan_start() -> None:
-    """A due assessment reads as started, start failed or would start, from the reconciliation's plan start."""
+def test_a_reconciliation_lists_its_plan_start_and_runs_only_when_started() -> None:
+    """The plan start is listed as recorded; only a started plan lists the runs of its due assessments."""
     started, failed, dry = (InMemoryTableReconciliationsRepo() for _ in range(3))
     saved_reconciliation(started)
     saved_reconciliation(failed, run_ids={}, start_failed=True)
     saved_reconciliation(dry, run_ids={}, dry_run=True)
 
-    assert _listed_results(started) == [("rewrite_data_files", "started", RUN_1)]
-    assert _listed_results(failed) == [("rewrite_data_files", "start_failed", None)]
-    assert _listed_results(dry) == [("rewrite_data_files", "would_start", None)]
+    assert _plan_start_and_runs(started) == ("started", [RUN_1])
+    assert _plan_start_and_runs(failed) == ("start_failed", [None])
+    assert _plan_start_and_runs(dry) == ("nothing_to_start", [None])
 
 
-def test_a_due_assessment_of_a_pending_or_unstarted_plan_lists_without_a_run() -> None:
-    """A plan not started yet reads as would start; a plan given up before its start reads as start failed."""
+def test_a_pending_or_unstarted_plan_lists_without_a_run() -> None:
+    """A plan not started yet lists pending; a plan given up before its start lists not started."""
     pending, given_up = InMemoryTableReconciliationsRepo(), InMemoryTableReconciliationsRepo()
     pending.save(_pending_reconciliation())
     unstarted = _pending_reconciliation()
     unstarted.record_not_started()
     given_up.save(unstarted)
 
-    assert _listed_results(pending) == [("rewrite_data_files", "would_start", None)]
-    assert _listed_results(given_up) == [("rewrite_data_files", "start_failed", None)]
+    assert _plan_start_and_runs(pending) == ("pending", [None])
+    assert _plan_start_and_runs(given_up) == ("not_started", [None])
 
 
 @pytest.mark.parametrize(
-    ("reason", "result"),
+    "reason",
     [
-        ("at_desired_state", "not_needed"),
-        ("in_run_cooldown", "cooling_down"),
-        ("in_failure_backoff", "cooling_down"),
-        ("not_in_policy", "off"),
-        ("not_requested", "not_checked"),
-        ("needs_manual_intervention", "needs_attention"),
-        ("waiting_for_writes", "waiting_for_writes"),
+        "at_desired_state",
+        "in_run_cooldown",
+        "in_failure_backoff",
+        "not_in_policy",
+        "not_requested",
+        "needs_manual_intervention",
+        "waiting_for_writes",
     ],
 )
-def test_an_assessment_that_is_not_due_lists_its_old_result(reason: str, result: str) -> None:
-    """Each reason that is not due reads as the result the console shows for it."""
+def test_an_assessment_that_is_not_due_lists_its_reason(reason: str) -> None:
+    """Each reason that is not due is listed as itself, not due."""
     repo = InMemoryTableReconciliationsRepo()
-    assessment = _assessment(MaintenanceOperation.REWRITE_MANIFESTS, AssessmentReason(reason))
-    saved_reconciliation(repo, assessments=(assessment,), run_ids={})
+    saved_reconciliation(
+        repo, assessments=(_assessment(MaintenanceOperation.REWRITE_MANIFESTS, AssessmentReason(reason)),), run_ids={}
+    )
 
-    assert _listed_results(repo) == [("rewrite_manifests", result, None)]
+    (assessment,) = _listed(repo).assessments
+
+    assert (assessment.operation, assessment.reason, assessment.due, assessment.run_id) == (
+        "rewrite_manifests",
+        reason,
+        False,
+        None,
+    )
+
+
+def test_an_assessment_lists_its_evidence() -> None:
+    """The last run, failed runs, next eligible time, latest write and intervention reason are listed as recorded."""
+    last_run, written = NOW - timedelta(hours=1), NOW - timedelta(minutes=3)
+    repo = InMemoryTableReconciliationsRepo()
+    saved_reconciliation(
+        repo,
+        assessments=(
+            MaintenanceRunAssessment(
+                operation=MaintenanceOperation.REWRITE_DATA_FILES,
+                reason=AssessmentReason.WAITING_FOR_WRITES,
+                next_eligible_at=NOW + timedelta(minutes=2),
+                last_written_at=written,
+            ),
+            MaintenanceRunAssessment(
+                operation=MaintenanceOperation.REWRITE_MANIFESTS,
+                reason=AssessmentReason.IN_FAILURE_BACKOFF,
+                next_eligible_at=NOW + timedelta(hours=3),
+                last_run_at=last_run,
+                consecutive_failures=2,
+            ),
+            MaintenanceRunAssessment(
+                operation=MaintenanceOperation.EXPIRE_SNAPSHOTS,
+                reason=AssessmentReason.NEEDS_MANUAL_INTERVENTION,
+                intervention_reason="out of memory at size L",
+            ),
+        ),
+        run_ids={},
+    )
+
+    waiting, backoff, intervention = _listed(repo).assessments
+
+    assert (waiting.next_eligible_at, waiting.last_written_at) == (NOW + timedelta(minutes=2), written)
+    assert (backoff.last_run_at, backoff.consecutive_failures, backoff.next_eligible_at) == (
+        last_run,
+        2,
+        NOW + timedelta(hours=3),
+    )
+    assert (intervention.intervention_reason, intervention.last_run_at) == ("out of memory at size L", None)
+
+
+def test_a_reconciliation_lists_its_drifted_partitions() -> None:
+    """Each drifted partition is listed with its spec id, its values and since when it drifted."""
+    repo = InMemoryTableReconciliationsRepo()
+    saved_reconciliation(
+        repo,
+        drifted_partitions=(
+            DriftedPartition(spec_id=0, values=("eu", 20412), since=NOW - timedelta(days=1)),
+            DriftedPartition(spec_id=2, values=(None,), since=NOW),
+        ),
+    )
+
+    assert [(p.spec_id, p.values, p.since) for p in _listed(repo).drifted_partitions] == [
+        (0, ("eu", 20412), NOW - timedelta(days=1)),
+        (2, (None,), NOW),
+    ]

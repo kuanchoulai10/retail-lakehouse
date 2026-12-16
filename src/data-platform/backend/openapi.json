@@ -2392,10 +2392,20 @@
         "title": "PolicyTargetApiResponse",
         "type": "object"
       },
-      "ReconciliationMeasurementApiResponse": {
-        "description": "Describe one measurement; threshold, comparison and met are null for context.",
+      "ReconciliationAssessmentApiResponse": {
+        "description": "Describe the maintenance run assessment of one operation: its reason, whether it is due, and the evidence.",
         "properties": {
-          "comparison": {
+          "consecutive_failures": {
+            "description": "How many of the operation's latest runs on this table failed in a row.",
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "due": {
+            "description": "Whether the reason makes a run due; whether one started is the plan start's.",
+            "title": "Due",
+            "type": "boolean"
+          },
+          "intervention_reason": {
             "anyOf": [
               {
                 "type": "string"
@@ -2404,58 +2414,37 @@
                 "type": "null"
               }
             ],
-            "title": "Comparison"
+            "description": "Why the operation needs manual intervention; set only when reason is `needs_manual_intervention`.",
+            "title": "Intervention Reason"
           },
-          "key": {
-            "title": "Key",
-            "type": "string"
-          },
-          "met": {
+          "last_run_at": {
             "anyOf": [
               {
-                "type": "boolean"
+                "format": "date-time",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Met"
+            "description": "When the operation last ran on this table; null if never.",
+            "title": "Last Run At"
           },
-          "observed": {
-            "title": "Observed",
-            "type": "integer"
-          },
-          "threshold": {
+          "last_written_at": {
             "anyOf": [
               {
-                "type": "integer"
+                "format": "date-time",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Threshold"
+            "description": "The latest write among the waiting partitions; set only when reason is `waiting_for_writes`.",
+            "title": "Last Written At"
           },
-          "unit": {
-            "title": "Unit",
-            "type": "string"
-          }
-        },
-        "required": [
-          "key",
-          "observed",
-          "unit",
-          "threshold",
-          "comparison",
-          "met"
-        ],
-        "title": "ReconciliationMeasurementApiResponse",
-        "type": "object"
-      },
-      "ReconciliationOperationApiResponse": {
-        "description": "Describe what a reconciliation measured and decided for one operation.",
-        "properties": {
           "measurements": {
+            "description": "What the reconciliation measured for this operation.",
             "items": {
               "$ref": "#/components/schemas/ReconciliationMeasurementApiResponse"
             },
@@ -2472,14 +2461,17 @@
                 "type": "null"
               }
             ],
+            "description": "When a run held by its cooldown or backoff may run again, or, waiting for writes, the earliest time a waiting partition may run; null otherwise.",
             "title": "Next Eligible At"
           },
           "operation": {
+            "description": "The operation assessed, such as `rewrite_data_files`.",
             "title": "Operation",
             "type": "string"
           },
-          "result": {
-            "title": "Result",
+          "reason": {
+            "description": "Why a run is due or not. Due: `drifted`, `run_cooldown_elapsed`, `manually_requested`. Not due: `at_desired_state`, `in_run_cooldown`, `in_failure_backoff`, `needs_manual_intervention`, `not_in_policy`, `not_requested`, `waiting_for_writes`.",
+            "title": "Reason",
             "type": "string"
           },
           "run_id": {
@@ -2491,24 +2483,143 @@
                 "type": "null"
               }
             ],
-            "description": "The mr- id of the maintenance run this operation started; set only when result is started.",
+            "description": "The mr- id of the maintenance run started for this operation; set only when plan_start is started.",
             "title": "Run Id"
           }
         },
         "required": [
           "operation",
-          "result",
+          "reason",
+          "due",
           "measurements",
           "next_eligible_at",
+          "last_run_at",
+          "consecutive_failures",
+          "intervention_reason",
+          "last_written_at",
           "run_id"
         ],
-        "title": "ReconciliationOperationApiResponse",
+        "title": "ReconciliationAssessmentApiResponse",
+        "type": "object"
+      },
+      "ReconciliationDriftedPartitionApiResponse": {
+        "description": "Describe a partition off the desired state of compaction, and since when.",
+        "properties": {
+          "since": {
+            "description": "When a reconciliation first saw the partition drifted.",
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "spec_id": {
+            "description": "The id of the partition spec the partition belongs to.",
+            "title": "Spec Id",
+            "type": "integer"
+          },
+          "values": {
+            "description": "The partition's values, one per field of its spec, as Iceberg stores them; null is a null value.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "spec_id",
+          "values",
+          "since"
+        ],
+        "title": "ReconciliationDriftedPartitionApiResponse",
+        "type": "object"
+      },
+      "ReconciliationMeasurementApiResponse": {
+        "description": "Describe one measurement; threshold, comparison and met are null for context.",
+        "properties": {
+          "comparison": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the observed value is compared with the threshold (`>=`, `>`, `<`, `<=`); null for context.",
+            "title": "Comparison"
+          },
+          "key": {
+            "description": "What was measured, such as `reducible_files` or `small_manifests`.",
+            "title": "Key",
+            "type": "string"
+          },
+          "met": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the comparison holds, which makes the operation drifted; null for context.",
+            "title": "Met"
+          },
+          "observed": {
+            "description": "The value the reconciliation observed, in `unit`.",
+            "title": "Observed",
+            "type": "integer"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The desired state's limit the observed value is compared with; null for context.",
+            "title": "Threshold"
+          },
+          "unit": {
+            "description": "The unit of `observed` and `threshold`: `count`, `bytes` or `seconds`.",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "observed",
+          "unit",
+          "threshold",
+          "comparison",
+          "met"
+        ],
+        "title": "ReconciliationMeasurementApiResponse",
         "type": "object"
       },
       "ReconciliationPolicyTargetApiResponse": {
         "description": "Describe where the policy a reconciliation used was attached.",
         "properties": {
           "path": {
+            "description": "The place's path, catalog first.",
             "items": {
               "type": "string"
             },
@@ -2516,6 +2627,7 @@
             "type": "array"
           },
           "type": {
+            "description": "The kind of place: `catalog`, `namespace` or `table`.",
             "title": "Type",
             "type": "string"
           }
@@ -4903,30 +5015,49 @@
       "TableReconciliationApiResponse": {
         "description": "Describe one reconciliation of a table.",
         "properties": {
+          "assessments": {
+            "description": "One maintenance run assessment per operation, in execution order; empty for a skip.",
+            "items": {
+              "$ref": "#/components/schemas/ReconciliationAssessmentApiResponse"
+            },
+            "title": "Assessments",
+            "type": "array"
+          },
+          "drifted_partitions": {
+            "description": "The partitions off the desired state of compaction as of this reconciliation, and since when.",
+            "items": {
+              "$ref": "#/components/schemas/ReconciliationDriftedPartitionApiResponse"
+            },
+            "title": "Drifted Partitions",
+            "type": "array"
+          },
           "dry_run": {
+            "description": "Whether the policy it used is a dry run.",
             "title": "Dry Run",
             "type": "boolean"
           },
-          "operations": {
-            "items": {
-              "$ref": "#/components/schemas/ReconciliationOperationApiResponse"
-            },
-            "title": "Operations",
-            "type": "array"
-          },
           "outcome": {
+            "description": "`planned` when the table was assessed, `skipped` when it was not.",
             "title": "Outcome",
             "type": "string"
           },
+          "plan_start": {
+            "description": "What became of the start of the maintenance plan: `pending` while its runs are being started, then `started`, `start_failed` or `not_started` (given up before its start); `nothing_to_start` when no assessment is due, a scheduled pass is a dry run, or the table was skipped.",
+            "title": "Plan Start",
+            "type": "string"
+          },
           "policy_deleted": {
+            "description": "Whether the policy has been deleted since.",
             "title": "Policy Deleted",
             "type": "boolean"
           },
           "policy_id": {
+            "description": "The mp- id of the maintenance policy the reconciliation used.",
             "title": "Policy Id",
             "type": "string"
           },
           "policy_name": {
+            "description": "That policy's current name, or, when policy_deleted, the name it had when recorded.",
             "title": "Policy Name",
             "type": "string"
           },
@@ -4938,18 +5069,22 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Where that policy was attached; null for the platform default with nothing attached."
           },
           "policy_version": {
+            "description": "The version of the policy the reconciliation used.",
             "title": "Policy Version",
             "type": "integer"
           },
           "reconciled_at": {
+            "description": "When the reconciliation ran.",
             "format": "date-time",
             "title": "Reconciled At",
             "type": "string"
           },
           "reconciliation_id": {
+            "description": "The rc- id of the reconciliation.",
             "title": "Reconciliation Id",
             "type": "string"
           },
@@ -4962,9 +5097,11 @@
                 "type": "null"
               }
             ],
+            "description": "Why the table was skipped; set only when outcome is skipped.",
             "title": "Skip Reason"
           },
           "table_uuid": {
+            "description": "The Iceberg uuid of the table reconciled.",
             "title": "Table Uuid",
             "type": "string"
           },
@@ -4972,6 +5109,7 @@
             "additionalProperties": {
               "type": "integer"
             },
+            "description": "What woke the table, each reason with how often it did.",
             "title": "Wake Reasons",
             "type": "object"
           }
@@ -4984,7 +5122,9 @@
           "dry_run",
           "outcome",
           "skip_reason",
-          "operations",
+          "assessments",
+          "drifted_partitions",
+          "plan_start",
           "policy_id",
           "policy_name",
           "policy_deleted",

@@ -32,6 +32,7 @@ import {
   inFlightRun,
   IN_FLIGHT_RUN_ID,
   MAINTAINED_ORDERS,
+  NOT_STARTED_RECONCILIATION_ID,
   OLDER_RUN_ID,
   ORDERS_HOURLY_SPEC_COMPARISON,
   ORDERS_HOURLY_SPEC_VERSIONS,
@@ -41,6 +42,7 @@ import {
   PARTITION_SCOPE_RUN_ID,
   PENDING_RUN_ID,
   pendingRun,
+  PLAN_START_RECONCILIATIONS,
   QUEUE_TIMEOUT_RUN,
   QUEUE_TIMEOUT_RUN_ID,
   queuedRun,
@@ -49,6 +51,8 @@ import {
   SCHEDULED_ORPHANS_RUN_ID,
   SCHEDULED_RECONCILIATION_ID,
   SCHEDULED_RUN_ID,
+  START_FAILED_RECONCILIATION_ID,
+  STARTING_RECONCILIATION_ID,
 } from "@/stories/storyData";
 
 const ORDERS = "/catalogs/iceberg/namespaces/retail/tables/orders";
@@ -679,10 +683,80 @@ export const ReconciliationWaitingForWrites: Story = {
     const drawer = within(await within(canvasElement.ownerDocument.body).findByRole("dialog"));
     await expect(drawer.getByText("Waiting for writes")).toBeVisible();
     await expect(
-      drawer.getByText(/but every partition over the target is still being written; next allowed Nov 10, \d\d:47\./),
+      drawer.getByText(
+        /^Waiting for writes: every drifted partition is still being written; last write Nov 10, \d\d:41, next eligible Nov 10, \d\d:47\./,
+      ),
     ).toBeVisible();
   },
 };
+
+// The compaction assessment lists the partitions off its desired state, the longest drifted first.
+export const ReconciliationDriftedPartitions: Story = {
+  args: { route: reconciliationRoute(SCHEDULED_RECONCILIATION_ID) },
+  globals: DESKTOP,
+  play: async ({ canvasElement }) => {
+    const drawer = within(await within(canvasElement.ownerDocument.body).findByRole("dialog"));
+    const compaction = within(drawer.getByRole("region", { name: "Rewrite data files" }));
+    const list = within(compaction.getByRole("list", { name: "Drifted partitions" }));
+    await expect(list.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^spec 0: eu, 20410since Nov \d+, \d\d:42$/),
+      expect.stringMatching(/^spec 0: us, 20411since Nov \d+, \d\d:42$/),
+      expect.stringMatching(/^spec 1: apac, nullsince Nov \d+, \d\d:42$/),
+    ]);
+    const expiry = within(drawer.getByRole("region", { name: "Expire snapshots" }));
+    await expect(expiry.getByText("In run cooldown")).toBeVisible();
+    await expect(expiry.getByText(/^In run cooldown: last run Nov \d+, \d\d:00, next eligible Nov \d+, \d\d:00\./)).toBeVisible();
+    await expect(expiry.queryByRole("list", { name: "Drifted partitions" })).toBeNull();
+  },
+};
+
+// One story per plan start the scheduled stories do not show: started is ReconciliationDrawer, and
+// nothing to start, with and without a dry run, is in Reconciliations.
+type Drawer = ReturnType<typeof within>;
+
+function planStartStory(id: string, title: string, startText: string, more?: (drawer: Drawer) => Promise<void>): Story {
+  return {
+    args: { route: reconciliationRoute(id) },
+    globals: DESKTOP,
+    beforeEach({ msw }) {
+      msw.use(getListTableReconciliationsMockHandler(PLAN_START_RECONCILIATIONS));
+    },
+    play: async ({ canvasElement }) => {
+      const drawer = within(await within(canvasElement.ownerDocument.body).findByRole("dialog", { name: title }));
+      const compaction = within(drawer.getByRole("region", { name: "Rewrite data files" }));
+      await expect(compaction.getByText("Drifted")).toBeVisible();
+      await expect(compaction.getByText(startText)).toBeVisible();
+      await expect(drawer.queryByRole("link", { name: /^Open maintenance run/ })).toBeNull();
+      await expect(within(canvasElement).getByRole("button", { name: new RegExp(`^${title}`) })).toBeVisible();
+      await more?.(drawer);
+    },
+  };
+}
+
+export const ReconciliationStarting = planStartStory(
+  STARTING_RECONCILIATION_ID,
+  "Starting Rewrite data files",
+  "Run starting.",
+  async (drawer) => {
+    const expiry = within(drawer.getByRole("region", { name: "Expire snapshots" }));
+    await expect(expiry.getByText("Needs manual intervention")).toBeVisible();
+    await expect(
+      expiry.getByText("Needs manual intervention: out of memory at size L. It waits for a manual run or a policy change."),
+    ).toBeVisible();
+  },
+);
+
+export const ReconciliationStartFailed = planStartStory(
+  START_FAILED_RECONCILIATION_ID,
+  "Could not start Rewrite data files",
+  "The run could not be started.",
+);
+
+export const ReconciliationNotStarted = planStartStory(
+  NOT_STARTED_RECONCILIATION_ID,
+  "Did not start Rewrite data files",
+  "Not started: the plan was given up before its start.",
+);
 
 export const ReconciliationsEmpty: Story = {
   args: { route: `${ORDERS}/reconciliations` },

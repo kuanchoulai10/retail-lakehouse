@@ -5,4 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 
+/**
+ * What woke the table, each reason with how often it did.
+ */
 export type TableReconciliationApiResponseWakeReasons = {[key: string]: number};

@@ -1,6 +1,7 @@
 import type {
+  ReconciliationAssessmentApiResponse,
+  ReconciliationDriftedPartitionApiResponse,
   ReconciliationMeasurementApiResponse,
-  ReconciliationOperationApiResponse,
   TableReconciliationApiResponse,
 } from "@/api/generated/model";
 import { formatBytes, formatCount, formatSeconds } from "@/format";
@@ -8,33 +9,37 @@ import { operationLabel } from "@/lib/operationLabel";
 import { targetKind, targetName } from "@/lib/policyPaths";
 import { sentenceCase } from "@/lib/sentenceCase";
 
-// What a reconciliation's record says, in words: the line headline, the wake reasons and one
-// reason sentence per operation. Built from the structured record so the wording can change
-// without a migration (spec, "The reason sentence is not stored").
+// What a reconciliation's record says, in words: the line headline, the wake reasons, one reason
+// sentence per maintenance run assessment and what became of the plan's start. Built from the
+// structured record so the wording can change without a migration (spec, "The reason sentence is
+// not stored"). Glossary terms keep the glossary's words.
 
-// The order the drawer lists operation blocks in: what happened first, what did not last.
-export const RESULT_ORDER = [
-  "started",
-  "would_start",
-  "start_failed",
-  "needs_attention",
+// The order the drawer lists assessments in: what is due first, then what waits for a person or for
+// writes, then what was held or not needed.
+const REASON_ORDER = [
+  "drifted",
+  "run_cooldown_elapsed",
+  "manually_requested",
+  "needs_manual_intervention",
   "waiting_for_writes",
-  "not_needed",
-  "cooling_down",
-  "off",
-  "not_checked",
+  "at_desired_state",
+  "in_run_cooldown",
+  "in_failure_backoff",
+  "not_in_policy",
+  "not_requested",
 ] as const;
 
-const RESULT_LABELS: Record<string, string> = {
-  started: "Started",
-  would_start: "Would start",
-  start_failed: "Could not start",
-  needs_attention: "Needs attention",
+const REASON_LABELS: Record<string, string> = {
+  drifted: "Drifted",
+  run_cooldown_elapsed: "Run cooldown elapsed",
+  manually_requested: "Manually requested",
+  at_desired_state: "At desired state",
+  in_run_cooldown: "In run cooldown",
+  in_failure_backoff: "In failure backoff",
+  needs_manual_intervention: "Needs manual intervention",
+  not_in_policy: "Not in policy",
+  not_requested: "Not requested",
   waiting_for_writes: "Waiting for writes",
-  not_needed: "Not needed",
-  cooling_down: "Cooling down",
-  off: "Off",
-  not_checked: "Not checked",
 };
 
 // The order wake reasons are defined in; it breaks ties between equally frequent reasons.
@@ -60,7 +65,7 @@ const MEASUREMENT_LABELS: Record<string, string> = {
 
 const COMPARISON_SYMBOLS: Record<string, string> = { ">=": "≥", ">": ">", "<": "<", "<=": "≤" };
 
-const NEXT_ALLOWED_FORMAT = new Intl.DateTimeFormat("en-US", {
+const WHEN_FORMAT = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
   hour: "2-digit",
@@ -68,8 +73,8 @@ const NEXT_ALLOWED_FORMAT = new Intl.DateTimeFormat("en-US", {
   hourCycle: "h23",
 });
 
-export function resultLabel(result: string): string {
-  return RESULT_LABELS[result] ?? sentenceCase(result);
+export function reasonLabel(reason: string): string {
+  return REASON_LABELS[reason] ?? sentenceCase(reason);
 }
 
 export function measurementLabel(key: string): string {
@@ -93,17 +98,25 @@ export function formatRule(m: ReconciliationMeasurementApiResponse): string {
   return `${COMPARISON_SYMBOLS[m.comparison] ?? m.comparison} ${formatMeasured(m.threshold, m.unit)}`;
 }
 
-export function resultOrder(result: string): number {
-  const index = (RESULT_ORDER as readonly string[]).indexOf(result);
-  return index === -1 ? RESULT_ORDER.length : index;
+export function reasonOrder(reason: string): number {
+  const index = (REASON_ORDER as readonly string[]).indexOf(reason);
+  return index === -1 ? REASON_ORDER.length : index;
 }
 
 export function isManualRun(r: TableReconciliationApiResponse): boolean {
   return (r.wake_reasons.manual_run ?? 0) > 0;
 }
 
-function withResult(r: TableReconciliationApiResponse, result: string): string[] {
-  return r.operations.filter((op) => op.result === result).map((op) => operationLabel(op.operation));
+// The due assessments' operations, in execution order: the maintenance plan, or under a dry run
+// what it would have been.
+function dueOperations(r: TableReconciliationApiResponse): string[] {
+  return r.assessments.filter((a) => a.due).map((a) => operationLabel(a.operation));
+}
+
+// Whether the line shows something started, being started or, in a dry run, that would have started.
+export function startedSomething(r: TableReconciliationApiResponse): boolean {
+  if (r.plan_start === "started" || r.plan_start === "pending") return true;
+  return r.plan_start === "nothing_to_start" && r.assessments.some((a) => a.due);
 }
 
 const TIME_FORMAT = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -116,17 +129,13 @@ function skipText(r: TableReconciliationApiResponse): string {
   return `skipped: table ${(r.skip_reason ?? "skipped").replaceAll("_", " ")}`;
 }
 
-// Started, would start or failed to start nothing.
-function startedNothing(r: TableReconciliationApiResponse): boolean {
-  return !r.operations.some((op) => ["started", "would_start", "start_failed"].includes(op.result));
-}
-
 // Consecutive reconciliations with the same fold key fold into one line, so hourly passes that
 // did nothing, or an hourly skip of a table missing from the catalog, do not drown the ones that did something.
 // A change of policy or version breaks the fold, so a fold decided under one policy version only.
 // null: the reconciliation did something and always gets its own line.
 export function foldKey(r: TableReconciliationApiResponse): string | null {
-  return startedNothing(r) ? `${headline(r)}\u001f${policyLabel(r)}` : null;
+  const quiet = r.plan_start === "nothing_to_start" && !r.assessments.some((a) => a.due);
+  return quiet ? `${headline(r)}\u001f${policyLabel(r)}` : null;
 }
 
 // "{n} reconciliations found nothing to do, {first}–{last}" for records newest first, or
@@ -139,22 +148,39 @@ export function foldText(records: TableReconciliationApiResponse[]): string {
   return `${records.length} reconciliations ${what}, ${formatTime(oldest.reconciled_at)}–${formatTime(newest.reconciled_at)}`;
 }
 
+const HEADLINE_OF_PLAN_START: Record<string, string> = {
+  started: "Started",
+  pending: "Starting",
+  start_failed: "Could not start",
+  not_started: "Did not start",
+  nothing_to_start: "Would start",
+};
+
+// What the reconciliation did, from its plan start: a pending plan is starting its runs; only a dry
+// run with due assessments would start them.
 export function headline(r: TableReconciliationApiResponse): string {
   if (r.outcome === "skipped") {
     const text = skipText(r);
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
-  const parts: string[] = [];
-  const started = withResult(r, "started");
-  if (started.length > 0) {
-    const note = r.dry_run && isManualRun(r) ? " (manual run, dry run is on)" : "";
-    parts.push(`Started ${started.join(", ")}${note}`);
-  }
-  const wouldStart = withResult(r, "would_start");
-  if (wouldStart.length > 0) parts.push(`Would start ${wouldStart.join(", ")}`);
-  const failed = withResult(r, "start_failed");
-  if (failed.length > 0) parts.push(`Could not start ${failed.join(", ")}`);
-  return parts.length > 0 ? parts.join("; ") : "Nothing to do";
+  const due = dueOperations(r);
+  if (due.length === 0) return "Nothing to do";
+  const verb = HEADLINE_OF_PLAN_START[r.plan_start] ?? sentenceCase(r.plan_start);
+  const note = r.plan_start === "started" && r.dry_run && isManualRun(r) ? " (manual run, dry run is on)" : "";
+  return `${verb} ${due.join(", ")}${note}`;
+}
+
+const START_TEXT: Record<string, string> = {
+  started: "Run started.",
+  pending: "Run starting.",
+  start_failed: "The run could not be started.",
+  not_started: "Not started: the plan was given up before its start.",
+  nothing_to_start: "Would start a run; dry run is on.",
+};
+
+// What became of a due assessment's run, from the reconciliation's plan start.
+export function startText(r: TableReconciliationApiResponse): string {
+  return START_TEXT[r.plan_start] ?? `${sentenceCase(r.plan_start)}.`;
 }
 
 // Each wake reason with its count, the most frequent first, ties in the order reasons are defined.
@@ -185,10 +211,10 @@ export function wakeText(r: TableReconciliationApiResponse): string {
 // "reducible files 1,240 (needs ≥ 5)". In partition scope the observed value is a sum over the
 // qualifying partitions while the threshold applies to each one, so it says so instead of
 // implying the sum was compared with the threshold.
-function cite(m: ReconciliationMeasurementApiResponse, op: ReconciliationOperationApiResponse): string {
+function cite(m: ReconciliationMeasurementApiResponse, a: ReconciliationAssessmentApiResponse): string {
   const name = measurementLabel(m.key).toLowerCase();
   const observed = formatMeasured(m.observed, m.unit);
-  const partitions = op.measurements.find((other) => other.key === "qualifying_partitions");
+  const partitions = a.measurements.find((other) => other.key === "qualifying_partitions");
   if (m.key === "reducible_files" && partitions !== undefined) {
     const count = partitions.observed;
     return `${name} ${observed} across ${formatCount(count)} ${count === 1 ? "partition" : "partitions"} (needs ${formatRule(m)} per partition)`;
@@ -196,29 +222,46 @@ function cite(m: ReconciliationMeasurementApiResponse, op: ReconciliationOperati
   return `${name} ${observed} (needs ${formatRule(m)})`;
 }
 
-function deciding(op: ReconciliationOperationApiResponse): ReconciliationMeasurementApiResponse[] {
-  return op.measurements.filter((m) => m.threshold !== null);
+function deciding(a: ReconciliationAssessmentApiResponse): ReconciliationMeasurementApiResponse[] {
+  return a.measurements.filter((m) => m.threshold !== null);
 }
 
-function citeAll(ms: ReconciliationMeasurementApiResponse[], op: ReconciliationOperationApiResponse): string {
-  return ms.map((m) => cite(m, op)).join(" and ");
+function citeAll(ms: ReconciliationMeasurementApiResponse[], a: ReconciliationAssessmentApiResponse): string {
+  return ms.map((m) => cite(m, a)).join(" and ");
 }
 
-// The deciding measurements that kept it from being due. Conditions combine with OR, so that is
-// every one when none was met, and none as soon as one was.
-function holdingBack(op: ReconciliationOperationApiResponse): ReconciliationMeasurementApiResponse[] {
-  const ms = deciding(op);
+// The deciding measurements that keep it at the desired state. Conditions combine with OR, so that
+// is every one when none was met, and none as soon as one was.
+function holdingBack(a: ReconciliationAssessmentApiResponse): ReconciliationMeasurementApiResponse[] {
+  const ms = deciding(a);
   return ms.some((m) => m.met === true) ? [] : ms;
 }
 
-function nextAllowed(op: ReconciliationOperationApiResponse): string {
-  return op.next_eligible_at === null ? "" : `next allowed ${NEXT_ALLOWED_FORMAT.format(new Date(op.next_eligible_at))}`;
+// "Nov 14, 10:02", in the viewer's time zone.
+export function formatWhen(iso: string): string {
+  return WHEN_FORMAT.format(new Date(iso));
+}
+
+// "last run Nov 14, 10:02, next eligible Nov 14, 11:02": the times a held run is judged by, the
+// ones the record has.
+function runTimes(a: ReconciliationAssessmentApiResponse): string {
+  const times = [
+    a.last_run_at === null ? null : `last run ${formatWhen(a.last_run_at)}`,
+    a.next_eligible_at === null ? null : `next eligible ${formatWhen(a.next_eligible_at)}`,
+  ].filter((part) => part !== null);
+  return times.join(", ");
+}
+
+// " Drifted from the desired state: …", the drift a held run would correct; empty when nothing drifted.
+function driftNote(a: ReconciliationAssessmentApiResponse): string {
+  const met = deciding(a).filter((m) => m.met === true);
+  return met.length === 0 ? "" : ` Drifted from the desired state: ${citeAll(met, a)}.`;
 }
 
 // " This run compacts 10 of them; 3 are still being written": what a capped or waiting-out run
 // leaves for a later check. Empty when the run takes every partition over the target.
-function partitionSelectionNote(op: ReconciliationOperationApiResponse): string {
-  const observed = (key: string) => op.measurements.find((m) => m.key === key)?.observed;
+function partitionSelectionNote(a: ReconciliationAssessmentApiResponse): string {
+  const observed = (key: string) => a.measurements.find((m) => m.key === key)?.observed;
   const qualifying = observed("qualifying_partitions");
   const selected = observed("selected_partitions");
   const waiting = observed("waiting_partitions") ?? 0;
@@ -230,44 +273,59 @@ function partitionSelectionNote(op: ReconciliationOperationApiResponse): string 
   return compacts === "" ? "" : `${compacts}${writing}.`;
 }
 
-// One sentence saying why, citing only the measurements that decide; context measurements are
-// left out. A manual run assesses nothing, so the caller says when the record is one.
-export function reasonSentence(op: ReconciliationOperationApiResponse, { manualRun = false } = {}): string {
-  const met = deciding(op).filter((m) => m.met === true);
-  switch (op.result) {
-    case "started":
-    case "would_start":
-      if (manualRun) return "Asked for in a manual run.";
-      if (met.length === 0) return "Due on the platform's interval.";
-      return `Because ${citeAll(met, op)}.${partitionSelectionNote(op)}`;
-    case "start_failed":
-      return met.length > 0
-        ? `Due: ${citeAll(met, op)}, but the run could not be started.`
-        : "Due, but the run could not be started.";
-    case "not_needed": {
-      const held = holdingBack(op);
-      return held.length > 0 ? `Not yet: ${citeAll(held, op)}.` : "Not needed.";
+function withTimes(lead: string, times: string): string {
+  return times === "" ? `${lead}.` : `${lead}: ${times}.`;
+}
+
+// One sentence, or two, saying why from the assessment's reason and its evidence, citing only the
+// measurements that decide; context measurements are left out.
+export function reasonSentence(a: ReconciliationAssessmentApiResponse): string {
+  switch (a.reason) {
+    case "drifted": {
+      const met = deciding(a).filter((m) => m.met === true);
+      if (met.length === 0) return "Drifted from the desired state.";
+      return `Drifted from the desired state: ${citeAll(met, a)}.${partitionSelectionNote(a)}`;
     }
-    case "cooling_down": {
-      const when = nextAllowed(op);
-      const held = holdingBack(op);
-      if (held.length > 0) return `Not yet: ${citeAll(held, op)}${when ? `; ${when}` : ""}.`;
-      if (met.length > 0) return `Due: ${citeAll(met, op)}, but it ran recently${when ? `; ${when}` : ""}.`;
-      return when ? `Ran recently; ${when}.` : "Ran recently.";
+    case "run_cooldown_elapsed":
+      return a.last_run_at === null
+        ? "Run cooldown elapsed: it has not run on this table yet."
+        : `Run cooldown elapsed: last run ${formatWhen(a.last_run_at)}.`;
+    case "manually_requested":
+      return "Asked for in a manual run.";
+    case "not_requested":
+      return "Not part of this manual run.";
+    case "at_desired_state": {
+      const held = holdingBack(a);
+      return held.length > 0 ? `At the desired state: ${citeAll(held, a)}.` : "At the desired state.";
+    }
+    case "in_run_cooldown":
+      return `${withTimes("In run cooldown", runTimes(a))}${driftNote(a)}`;
+    case "in_failure_backoff": {
+      const failures = `${formatCount(a.consecutive_failures)} failed ${a.consecutive_failures === 1 ? "run" : "runs"}`;
+      return `${withTimes(`In failure backoff after ${failures}`, runTimes(a))}${driftNote(a)}`;
+    }
+    case "needs_manual_intervention": {
+      const why = a.intervention_reason === null ? "Needs manual intervention." : `Needs manual intervention: ${a.intervention_reason}.`;
+      return `${why} It waits for a manual run or a policy change.`;
     }
     case "waiting_for_writes": {
-      const when = nextAllowed(op);
-      return `Due: ${citeAll(met, op)}, but every partition over the target is still being written${when ? `; ${when}` : ""}.`;
+      const times = [
+        a.last_written_at === null ? null : `last write ${formatWhen(a.last_written_at)}`,
+        a.next_eligible_at === null ? null : `next eligible ${formatWhen(a.next_eligible_at)}`,
+      ].filter((part) => part !== null);
+      const when = times.length === 0 ? "" : `; ${times.join(", ")}`;
+      return `Waiting for writes: every drifted partition is still being written${when}.${driftNote(a)}`;
     }
-    case "needs_attention":
-      return "Not started: it ran out of memory at the largest size and waits for a manual run or a policy change.";
-    case "off":
+    case "not_in_policy":
       return "Not in the policy.";
-    case "not_checked":
-      return "Not part of this manual run.";
     default:
-      return resultLabel(op.result);
+      return `${reasonLabel(a.reason)}.`;
   }
+}
+
+// "spec 0: eu, 20412": a drifted partition by its spec and its values as Iceberg stores them.
+export function driftedPartitionText(p: ReconciliationDriftedPartitionApiResponse): string {
+  return `spec ${p.spec_id}: ${p.values.map((v) => (v === null ? "null" : String(v))).join(", ")}`;
 }
 
 // "nightly v4": the policy and the version this reconciliation decided with. A policy deleted

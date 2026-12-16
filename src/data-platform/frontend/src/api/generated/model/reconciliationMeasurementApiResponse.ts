@@ -9,10 +9,16 @@
  * Describe one measurement; threshold, comparison and met are null for context.
  */
 export interface ReconciliationMeasurementApiResponse {
+  /** How the observed value is compared with the threshold (`>=`, `>`, `<`, `<=`); null for context. */
   comparison: string | null;
+  /** What was measured, such as `reducible_files` or `small_manifests`. */
   key: string;
+  /** Whether the comparison holds, which makes the operation drifted; null for context. */
   met: boolean | null;
+  /** The value the reconciliation observed, in `unit`. */
   observed: number;
+  /** The desired state's limit the observed value is compared with; null for context. */
   threshold: number | null;
+  /** The unit of `observed` and `threshold`: `count`, `bytes` or `seconds`. */
   unit: string;
 }

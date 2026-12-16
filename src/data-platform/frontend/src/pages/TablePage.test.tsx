@@ -5,7 +5,13 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
-import type { CatalogTableApiResponse, ScannedCatalogApiResponse, TableApiResponse } from "../api/generated/model";
+import type {
+  CatalogTableApiResponse,
+  ReconciliationAssessmentApiResponse,
+  ScannedCatalogApiResponse,
+  TableApiResponse,
+  TableReconciliationApiResponse,
+} from "../api/generated/model";
 import { getListCatalogTablesQueryKey } from "../api/generated/tables/tables";
 import {
   bodyOf,
@@ -16,6 +22,7 @@ import {
   type StubHandler,
 } from "../test/catalogApiStub";
 import {
+  DEFAULT_POLICY_ID,
   effectiveDiscoveryFixture,
   effectiveMaintenanceFixture,
   jsonResponse,
@@ -884,5 +891,89 @@ describe("TablePage", { timeout: 15_000 }, () => {
     await vi.waitFor(() =>
       expect(invalidate).toHaveBeenCalledWith({ queryKey: getListCatalogTablesQueryKey("iceberg", "retail") }),
     );
+  });
+
+  describe("a reconciliation's compaction assessment", () => {
+    // Local times, so the clock times read the same in any time zone.
+    const local = (day: number, hour: number, minute = 0) => new Date(2026, 10, day, hour, minute).toISOString();
+
+    function assessment(operation: string, reason: string): ReconciliationAssessmentApiResponse {
+      return {
+        operation,
+        reason,
+        due: reason === "drifted",
+        measurements: [],
+        next_eligible_at: null,
+        last_run_at: null,
+        consecutive_failures: 0,
+        intervention_reason: null,
+        last_written_at: null,
+        run_id: null,
+      };
+    }
+
+    function reconciliation(drifted: TableReconciliationApiResponse["drifted_partitions"]): TableReconciliationApiResponse {
+      return {
+        reconciliation_id: "rc-drifted",
+        table_uuid: "uuid-orders",
+        reconciled_at: local(10, 10, 42),
+        wake_reasons: { schedule: 1 },
+        dry_run: false,
+        outcome: "planned",
+        skip_reason: null,
+        assessments: [assessment("rewrite_data_files", "drifted"), assessment("expire_snapshots", "at_desired_state")],
+        drifted_partitions: drifted,
+        plan_start: "pending",
+        policy_id: DEFAULT_POLICY_ID,
+        policy_name: "default",
+        policy_deleted: false,
+        policy_version: 1,
+        policy_target: null,
+      };
+    }
+
+    function stubReconciliation(record: TableReconciliationApiResponse) {
+      stubTable({ extra: { "GET /v1/tables/uuid-orders/reconciliations*": () => jsonResponse([record]) } });
+      renderAt(`${PAGE}/reconciliations?reconciliation=rc-drifted`);
+    }
+
+    it("lists the drifted partitions by spec id and values, the longest drifted first, with since when", async () => {
+      stubReconciliation(
+        reconciliation([
+          { spec_id: 1, values: ["apac", null], since: local(10, 9, 42) },
+          { spec_id: 0, values: ["eu", 20410], since: local(8, 22, 42) },
+        ]),
+      );
+      const dialog = await screen.findByRole("dialog", { name: "Starting Rewrite data files" });
+      const compaction = within(dialog).getByRole("region", { name: "Rewrite data files" });
+      const list = within(compaction).getByRole("list", { name: "Drifted partitions" });
+      const items = within(list).getAllByRole("listitem").map((item) => item.textContent);
+      expect(items).toEqual(["spec 0: eu, 20410since Nov 8, 22:42", "spec 1: apac, nullsince Nov 10, 09:42"]);
+      expect(within(list).getByText("spec 0: eu, 20410")).toHaveClass("font-mono");
+      const expiry = within(dialog).getByRole("region", { name: "Expire snapshots" });
+      expect(within(expiry).queryByRole("list", { name: "Drifted partitions" })).not.toBeInTheDocument();
+    });
+
+    it("shows the ten longest drifted partitions, and the rest on Show all", async () => {
+      const user = userEvent.setup();
+      stubReconciliation(
+        reconciliation(Array.from({ length: 12 }, (_, i) => ({ spec_id: 0, values: [`p${i}`], since: local(1 + i, 8) }))),
+      );
+      const dialog = await screen.findByRole("dialog", { name: "Starting Rewrite data files" });
+      const list = within(dialog).getByRole("list", { name: "Drifted partitions" });
+      expect(within(list).getAllByRole("listitem")).toHaveLength(10);
+      expect(within(list).queryByText("spec 0: p10")).not.toBeInTheDocument();
+
+      await user.click(within(dialog).getByRole("button", { name: "Show all 12" }));
+
+      expect(within(list).getAllByRole("listitem")).toHaveLength(12);
+      expect(within(dialog).queryByRole("button", { name: /^Show all/ })).not.toBeInTheDocument();
+    });
+
+    it("lists no drifted partitions when there are none", async () => {
+      stubReconciliation(reconciliation([]));
+      const dialog = await screen.findByRole("dialog", { name: "Starting Rewrite data files" });
+      expect(within(dialog).queryByText("Drifted partitions")).not.toBeInTheDocument();
+    });
   });
 });

@@ -39,7 +39,7 @@ class GetPlatformSettingsService(GetPlatformSettingsUseCase):
         self._settings = settings
 
     def execute(self, request: GetPlatformSettingsUseCaseInput) -> GetPlatformSettingsUseCaseOutput:  # noqa: ARG002
-        """Return the five groups of settings in the order the console shows them."""
+        """Return the six groups of settings in the order the console shows them."""
         settings = self._settings
         return GetPlatformSettingsUseCaseOutput(
             groups=(
@@ -65,6 +65,17 @@ class GetPlatformSettingsService(GetPlatformSettingsUseCase):
                             _SECONDS,
                             "Each failure of an operation doubles its cooldown, up to this limit.",
                         ),
+                    ),
+                ),
+                GetPlatformSettingsUseCaseOutput.Group(
+                    key="partition_selection",
+                    title="Compaction partition selection",
+                    items=_partition_selection(settings),
+                ),
+                GetPlatformSettingsUseCaseOutput.Group(
+                    key="reconciliation_records",
+                    title="Reconciliation records",
+                    items=(
                         _item(
                             "maintenance_reconciliation_retention_seconds",
                             "Reconciliation retention",
@@ -73,11 +84,6 @@ class GetPlatformSettingsService(GetPlatformSettingsUseCase):
                             "How long a table's reconciliations are kept; its latest one is always kept.",
                         ),
                     ),
-                ),
-                GetPlatformSettingsUseCaseOutput.Group(
-                    key="partition_selection",
-                    title="Compaction partition selection",
-                    items=_partition_selection(settings),
                 ),
                 GetPlatformSettingsUseCaseOutput.Group(
                     key="discovery",

@@ -28,6 +28,10 @@ export const Default: Story = {
     for (const title of ["Spark sizes", "Cooldown and backoff", "Discovery"]) {
       await expect(canvas.getByRole("region", { name: title })).toBeVisible();
     }
+    const records = canvas.getByRole("region", { name: "Reconciliation records" });
+    await expect(within(records).getByText("Reconciliation retention")).toBeVisible();
+    await expect(within(records).getByText("1 d")).toBeVisible();
+    await expect(within(records).getByText("86,400 seconds")).toBeVisible();
     await expect(
       canvas.getByText("These values are set by the platform deployment; the console cannot change them."),
     ).toBeVisible();
