@@ -20,6 +20,18 @@ class TableReconciliationsRepo(Repository[TableReconciliation]):
     """Persist and query TableReconciliation aggregates."""
 
     @abstractmethod
+    def save(self, reconciliation: TableReconciliation) -> None:
+        """Store the reconciliation: insert it, or replace the stored one with its id while that one's start is pending.
+
+        Raise ``ConflictError`` when the stored reconciliation with its id has its plan start
+        recorded (anything but ``pending``); the stored one is then left as it was.
+        """
+
+    @abstractmethod
+    def latest_for(self, table_uuid: TableId) -> TableReconciliation | None:
+        """Return the table's reconciliation reconciled last (the greater id on a tie), or None."""
+
+    @abstractmethod
     def list_by_table(
         self,
         table_uuid: TableId,
@@ -30,5 +42,5 @@ class TableReconciliationsRepo(Repository[TableReconciliation]):
         """Return up to ``limit`` reconciliations of the table, newest first, strictly before ``before``."""
 
     @abstractmethod
-    def delete_older_than(self, table_uuid: TableId, cutoff: datetime) -> int:
-        """Delete the table's reconciliations before ``cutoff`` and return how many went."""
+    def delete_expired(self, table_uuid: TableId, cutoff: datetime) -> int:
+        """Delete the table's reconciliations before ``cutoff``, except its latest, and return how many went."""

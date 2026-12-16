@@ -18,8 +18,8 @@ from context.table_maintenance.application.domain.model.shared import (
 )
 from context.table_maintenance.application.domain.model.table_maintenance_policy import TableMaintenancePolicyName
 from context.table_maintenance.application.domain.model.table_reconciliation import (
-    OperationOutcome,
-    OperationResult,
+    MaintenanceRunAssessment,
+    PlanStart,
     ReconciliationOutcome,
     TableReconciliation,
     WakeReason,
@@ -39,32 +39,25 @@ if TYPE_CHECKING:
 
 _RETENTION = timedelta(days=30)
 
-_DUE_REASONS = frozenset(reason.value for reason in AssessmentReason if reason.is_due)
-
-_RESULT_BY_REASON = {
-    AssessmentReason.AT_DESIRED_STATE: OperationResult.NOT_NEEDED,
-    AssessmentReason.IN_RUN_COOLDOWN: OperationResult.COOLING_DOWN,
-    AssessmentReason.IN_FAILURE_BACKOFF: OperationResult.COOLING_DOWN,
-    AssessmentReason.NOT_IN_POLICY: OperationResult.OFF,
-    AssessmentReason.NOT_REQUESTED: OperationResult.NOT_CHECKED,
-    AssessmentReason.NEEDS_MANUAL_INTERVENTION: OperationResult.NEEDS_ATTENTION,
-    AssessmentReason.WAITING_FOR_WRITES: OperationResult.WAITING_FOR_WRITES,
-}
-
 
 class RecordTableReconciliationService(RecordTableReconciliationUseCase):
-    """Record one reconciliation pass and purge this table's records past retention."""
+    """Record one reconciliation pass with its plan start, and purge this table's records past retention."""
 
     def __init__(self, reconciliations_repo: TableReconciliationsRepo) -> None:
         """Bind the repo."""
         self._reconciliations_repo = reconciliations_repo
 
     def execute(self, request: RecordTableReconciliationUseCaseInput) -> RecordTableReconciliationUseCaseOutput:
-        """Store the reconciliation unless its id already exists, then purge old records."""
+        """Store the reconciliation unless its id already exists, then purge old records.
+
+        The plan start is recorded from the request: started with the given runs, or start failed.
+        A plan with operations needs one of the two.
+        """
         with translate_domain_errors():
             reconciliation_id = TableReconciliationId(request.reconciliation_id)
-            _refuse_runs_of_unplanned_operations(request)
             table_uuid = TableId(request.table_uuid)
+            if request.run_ids and request.run_start_failed:
+                raise ValidationError("a maintenance plan either started or failed to start, not both")
             if self._reconciliations_repo.get(reconciliation_id) is not None:
                 self._purge(table_uuid, request)
                 return RecordTableReconciliationUseCaseOutput(recorded=False)
@@ -76,25 +69,25 @@ class RecordTableReconciliationService(RecordTableReconciliationUseCase):
                 dry_run=request.dry_run,
                 outcome=_outcome(request.status),
                 skip_reason=request.skip_reason,
-                operations=[_operation_outcome(check, request) for check in request.checks],
+                assessments=[_assessment(check) for check in request.checks],
+                drifted_partitions=(),
                 policy_id=TableMaintenancePolicyId(request.policy_id),
                 policy_name=TableMaintenancePolicyName(value=request.policy_name),
                 policy_version=request.policy_version,
                 policy_target=policy_target_of(request.policy_target),
             )
-            self._reconciliations_repo.create(reconciliation)
+            if request.run_ids:
+                reconciliation.record_start(_run_ids(request.run_ids))
+            elif request.run_start_failed:
+                reconciliation.record_start_failed()
+            if reconciliation.plan_start is PlanStart.PENDING:
+                raise ValidationError("a maintenance plan with operations needs its runs or a failed start")
+            self._reconciliations_repo.save(reconciliation)
             self._purge(table_uuid, request)
         return RecordTableReconciliationUseCaseOutput(recorded=True)
 
     def _purge(self, table_uuid: TableId, request: RecordTableReconciliationUseCaseInput) -> None:
-        self._reconciliations_repo.delete_older_than(table_uuid, request.reconciled_at - _RETENTION)
-
-
-def _refuse_runs_of_unplanned_operations(request: RecordTableReconciliationUseCaseInput) -> None:
-    planned = {check.get("operation") for check in request.checks if check.get("reason") in _DUE_REASONS}
-    for operation in request.run_ids:
-        if operation not in planned:
-            raise ValidationError(f"run for {operation!r}, which is not a planned operation")
+        self._reconciliations_repo.delete_expired(table_uuid, request.reconciled_at - _RETENTION)
 
 
 def _wake_reasons(raw: dict[str, int]) -> dict[WakeReason, int]:
@@ -114,36 +107,27 @@ def _outcome(status: str) -> ReconciliationOutcome:
             raise ValidationError(f"unknown reconciliation status: {status!r}")
 
 
-def _result(
-    reason: AssessmentReason, operation: MaintenanceOperation, request: RecordTableReconciliationUseCaseInput
-) -> OperationResult:
-    if not reason.is_due:
-        return _RESULT_BY_REASON[reason]
-    if operation.value in request.run_ids:
-        return OperationResult.STARTED
-    if request.run_start_failed:
-        return OperationResult.START_FAILED
-    if request.dry_run:
-        return OperationResult.WOULD_START
-    raise ValidationError("a due operation needs a run, a failed start or a dry run")
-
-
-def _operation_outcome(check: dict[str, Any], request: RecordTableReconciliationUseCaseInput) -> OperationOutcome:
+def _run_ids(raw: dict[str, str]) -> dict[MaintenanceOperation, TableMaintenanceRunId]:
     try:
-        reason = AssessmentReason(check["reason"])
-        operation = MaintenanceOperation(check["operation"])
-        measurements = tuple(_measurement(m) for m in check.get("measurements", []))
-        next_eligible_at = _instant(check.get("next_eligible_at"))
+        return {MaintenanceOperation(operation): TableMaintenanceRunId(run_id) for operation, run_id in raw.items()}
+    except ValueError as exc:
+        raise ValidationError(f"invalid run ids {raw!r}: {exc}") from exc
+
+
+def _assessment(check: dict[str, Any]) -> MaintenanceRunAssessment:
+    try:
+        return MaintenanceRunAssessment(
+            operation=MaintenanceOperation(check["operation"]),
+            reason=AssessmentReason(check["reason"]),
+            measurements=tuple(_measurement(m) for m in check.get("measurements", [])),
+            next_eligible_at=_instant(check.get("next_eligible_at")),
+            last_run_at=_instant(check.get("last_run_at")),
+            last_written_at=_instant(check.get("last_written_at")),
+            consecutive_failures=check.get("consecutive_failures", 0),
+            intervention_reason=check.get("intervention_reason"),
+        )
     except (KeyError, ValueError, TypeError, AttributeError) as exc:
         raise ValidationError(f"invalid check {check!r}: {exc}") from exc
-    result = _result(reason, operation, request)
-    return OperationOutcome(
-        operation=operation,
-        result=result,
-        run_id=TableMaintenanceRunId(request.run_ids[operation.value]) if result is OperationResult.STARTED else None,
-        measurements=measurements,
-        next_eligible_at=next_eligible_at,
-    )
 
 
 def _measurement(raw: dict[str, Any]) -> Measurement:

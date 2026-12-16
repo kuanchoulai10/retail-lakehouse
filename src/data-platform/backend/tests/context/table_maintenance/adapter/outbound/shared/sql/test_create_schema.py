@@ -102,6 +102,10 @@ def test_every_policy_column_references_its_policy_table() -> None:
         ("tables", "priority"),
         ("tables", "over_target_partitions_json"),
         ("table_maintenance_runs", "priority"),
+        ("table_reconciliations", "assessments_json"),
+        ("table_reconciliations", "drifted_partitions_json"),
+        ("table_reconciliations", "plan_start"),
+        ("table_reconciliations", "run_ids_json"),
     ],
 )
 def test_tables_columns_current_writers_always_fill_are_not_null(table: str, column: str) -> None:
@@ -109,6 +113,12 @@ def test_tables_columns_current_writers_always_fill_are_not_null(table: str, col
     for package in AGGREGATE_SQL_PACKAGES:
         importlib.import_module(package)
     assert metadata.tables[table].columns[column].nullable is False
+
+
+def test_reconciliations_hold_assessments_not_operations() -> None:
+    """A reconciliation row holds its assessments; the operations column it replaced is gone."""
+    importlib.import_module("context.table_maintenance.adapter.outbound.table_reconciliation.sql")
+    assert "operations_json" not in metadata.tables["table_reconciliations"].columns
 
 
 def test_no_column_carries_a_server_default() -> None:

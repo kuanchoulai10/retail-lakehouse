@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from context.table_maintenance.adapter.outbound.table_reconciliation.sql.table_reconciliation_row_mapper import (
@@ -15,6 +15,7 @@ from context.table_maintenance.adapter.outbound.table_reconciliation.sql.table_r
 )
 from context.table_maintenance.application.exceptions import ConflictError
 from context.table_maintenance.application.port.outbound.table_reconciliation import (
+    PlanStart,
     TableReconciliationsRepo,
 )
 
@@ -33,7 +34,8 @@ if TYPE_CHECKING:
 class TableReconciliationsSqlRepo(TableReconciliationsRepo):
     """Store TableReconciliation aggregates in a SQL database.
 
-    The wake reasons and operations of a reconciliation are stored as JSON on its row.
+    The wake reasons, assessments, drifted partitions and run ids of a reconciliation are stored
+    as JSON on its row.
     """
 
     def __init__(self, engine: Engine) -> None:
@@ -49,6 +51,27 @@ class TableReconciliationsSqlRepo(TableReconciliationsRepo):
             raise ConflictError(str(exc.orig)) from exc
         return entity
 
+    def save(self, reconciliation: TableReconciliation) -> None:
+        """Insert the reconciliation, or replace the stored one with its id while that one's start is pending."""
+        values = TableReconciliationRowMapper.to_values(reconciliation)
+        try:
+            with self._engine.begin() as conn:
+                replaced = conn.execute(
+                    update(t)
+                    .where(t.c.id == reconciliation.id.value, t.c.plan_start == PlanStart.PENDING.value)
+                    .values(**values)
+                ).rowcount
+                if replaced:
+                    return
+                stored = conn.execute(select(t.c.plan_start).where(t.c.id == reconciliation.id.value)).scalar()
+                if stored is not None:
+                    msg = f"reconciliation {reconciliation.id.value} already recorded its plan start as {stored}"
+                    raise ConflictError(msg)
+                conn.execute(insert(t).values(**values))
+        except IntegrityError as exc:
+            msg = f"reconciliation {reconciliation.id.value} was stored by another writer"
+            raise ConflictError(msg) from exc
+
     def get(self, entity_id: EntityId) -> TableReconciliation | None:
         """Return the reconciliation with the given id, or None."""
         with self._engine.connect() as conn:
@@ -60,6 +83,11 @@ class TableReconciliationsSqlRepo(TableReconciliationsRepo):
         with self._engine.connect() as conn:
             rows = conn.execute(select(t).order_by(t.c.reconciled_at.desc(), t.c.id.desc())).all()
         return [TableReconciliationRowMapper.to_aggregate(r._mapping) for r in rows]
+
+    def latest_for(self, table_uuid: TableId) -> TableReconciliation | None:
+        """Return the table's reconciliation reconciled last (the greater id on a tie), or None."""
+        found = self.list_by_table(table_uuid, limit=1)
+        return found[0] if found else None
 
     def list_by_table(
         self,
@@ -77,8 +105,17 @@ class TableReconciliationsSqlRepo(TableReconciliationsRepo):
             rows = conn.execute(stmt).all()
         return [TableReconciliationRowMapper.to_aggregate(r._mapping) for r in rows]
 
-    def delete_older_than(self, table_uuid: TableId, cutoff: datetime) -> int:
-        """Delete the table's reconciliations before ``cutoff`` and return how many went."""
+    def delete_expired(self, table_uuid: TableId, cutoff: datetime) -> int:
+        """Delete the table's reconciliations before ``cutoff``, except its latest, and return how many went."""
+        latest = (
+            select(t.c.id)
+            .where(t.c.table_uuid == table_uuid.value)
+            .order_by(t.c.reconciled_at.desc(), t.c.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
         with self._engine.begin() as conn:
-            result = conn.execute(delete(t).where(t.c.table_uuid == table_uuid.value, t.c.reconciled_at < cutoff))
+            result = conn.execute(
+                delete(t).where(t.c.table_uuid == table_uuid.value, t.c.reconciled_at < cutoff, t.c.id != latest)
+            )
         return result.rowcount

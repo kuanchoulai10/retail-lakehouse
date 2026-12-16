@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from context.table_maintenance.application.domain.model.shared import (
+    AssessmentReason,
     MaintenanceOperation,
     Measurement,
     MeasurementComparison,
@@ -23,8 +24,7 @@ from context.table_maintenance.application.domain.model.table_maintenance_policy
     TableMaintenancePolicyName,
 )
 from context.table_maintenance.application.domain.model.table_reconciliation import (
-    OperationOutcome,
-    OperationResult,
+    MaintenanceRunAssessment,
     ReconciliationOutcome,
     TableReconciliation,
     WakeReason,
@@ -56,7 +56,7 @@ NIGHTLY = TableMaintenancePolicyId("mp-00000000000000000000000004")
 
 
 def _reconciliation(
-    rec_id: str, at: datetime, table: str = "t-1", operations: tuple[OperationOutcome, ...] | None = None
+    rec_id: str, at: datetime, table: str = "t-1", assessments: tuple[MaintenanceRunAssessment, ...] | None = None
 ) -> TableReconciliation:
     return TableReconciliation.record(
         id=TableReconciliationId(rec_id),
@@ -66,11 +66,11 @@ def _reconciliation(
         dry_run=False,
         outcome=ReconciliationOutcome.PLANNED,
         skip_reason=None,
-        operations=operations
+        assessments=assessments
         or [
-            OperationOutcome(
+            MaintenanceRunAssessment(
                 operation=MaintenanceOperation.REWRITE_DATA_FILES,
-                result=OperationResult.NOT_NEEDED,
+                reason=AssessmentReason.AT_DESIRED_STATE,
                 measurements=(
                     Measurement(
                         key="small_files",
@@ -83,6 +83,7 @@ def _reconciliation(
                 ),
             )
         ],
+        drifted_partitions=(),
         policy_id=NIGHTLY,
         policy_name=TableMaintenancePolicyName(value="nightly"),
         policy_version=4,
@@ -190,16 +191,17 @@ def test_context_measurement_has_null_threshold_and_met() -> None:
 
 def test_the_api_shows_the_run_on_each_operation() -> None:
     """A started operation shows the mr- id of its run; a record has no run id of its own."""
-    started = tuple(
-        OperationOutcome(
-            operation=operation, result=OperationResult.STARTED, run_id=TableMaintenanceRunId(run), measurements=()
-        )
-        for operation, run in (
-            (MaintenanceOperation.REWRITE_DATA_FILES, RUN_1),
-            (MaintenanceOperation.EXPIRE_SNAPSHOTS, RUN_2),
-        )
+    due = tuple(
+        MaintenanceRunAssessment(operation=operation, reason=AssessmentReason.DRIFTED)
+        for operation in (MaintenanceOperation.REWRITE_DATA_FILES, MaintenanceOperation.EXPIRE_SNAPSHOTS)
     )
-    reconciliation = _reconciliation(FIRST, NOW, operations=started)
+    reconciliation = _reconciliation(FIRST, NOW, assessments=due)
+    reconciliation.record_start(
+        {
+            MaintenanceOperation.REWRITE_DATA_FILES: TableMaintenanceRunId(RUN_1),
+            MaintenanceOperation.EXPIRE_SNAPSHOTS: TableMaintenanceRunId(RUN_2),
+        }
+    )
 
     body = _client(reconciliation).get("/v1/tables/t-1/reconciliations").json()[0]
 

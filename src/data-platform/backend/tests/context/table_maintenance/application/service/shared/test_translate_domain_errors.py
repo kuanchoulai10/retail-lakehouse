@@ -12,6 +12,7 @@ from context.table_maintenance.application.domain.model.table_maintenance_policy
     RemoveOrphanFilesTarget,
 )
 from context.table_maintenance.application.domain.model.table_maintenance_run import RunOperationMismatch
+from context.table_maintenance.application.domain.model.table_reconciliation import PlanStartAlreadyRecorded
 from context.table_maintenance.application.exceptions import (
     ConflictError,
     NotFoundError,
@@ -52,6 +53,12 @@ def test_a_run_operation_mismatch_becomes_a_conflict_error() -> None:
     """A request naming another operation than the run's own is a conflict, with the same text."""
     with pytest.raises(ConflictError, match="^run mr-1 does not run expire_snapshots$"), translate_domain_errors():
         raise RunOperationMismatch("run mr-1 does not run expire_snapshots")
+
+
+def test_a_plan_start_already_recorded_becomes_a_conflict_error() -> None:
+    """A plan start recorded after another one is a conflict, with the same text."""
+    with pytest.raises(ConflictError, match="^already started$"), translate_domain_errors():
+        raise PlanStartAlreadyRecorded("already started")
 
 
 def test_a_lookup_error_becomes_not_found() -> None:

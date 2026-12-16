@@ -6,12 +6,17 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from context.table_maintenance.application.domain.model.shared import TableMaintenanceRunId, TableReconciliationId
+from context.table_maintenance.application.domain.model.shared import (
+    AssessmentReason,
+    MaintenanceOperation,
+    TableMaintenanceRunId,
+    TableReconciliationId,
+)
 from context.table_maintenance.application.domain.model.table_reconciliation import (
-    OperationResult,
+    PlanStart,
     ReconciliationOutcome,
 )
-from context.table_maintenance.application.exceptions import ValidationError
+from context.table_maintenance.application.exceptions import ConflictError, ValidationError
 from context.table_maintenance.application.port.inbound.table_reconciliation import (
     RecordTableReconciliationUseCaseInput,
 )
@@ -82,17 +87,18 @@ def service(repo: InMemoryTableReconciliationsRepo) -> RecordTableReconciliation
 def test_started_due_operations_link_the_run(
     service: RecordTableReconciliationService, repo: InMemoryTableReconciliationsRepo
 ) -> None:
-    """Started due operations link the run."""
+    """A started plan is recorded started, with the run of its due operation."""
     out = service.execute(_input())
 
     assert out.recorded is True
     saved = repo.get(TableReconciliationId(REC_1))
     assert saved is not None
-    assert saved.operations[0].run_id is not None
-    assert saved.operations[0].run_id.value == RUN_1
     assert saved.outcome is ReconciliationOutcome.PLANNED
-    assert saved.operations[0].result is OperationResult.STARTED
-    assert saved.operations[0].measurements[0].met is True
+    assert (saved.assessments[0].reason, saved.assessments[0].is_due) == (AssessmentReason.DRIFTED, True)
+    assert saved.plan_start is PlanStart.STARTED
+    assert saved.run_ids == {MaintenanceOperation.REWRITE_DATA_FILES: TableMaintenanceRunId(RUN_1)}
+    assert saved.assessments[0].measurements[0].met is True
+    assert saved.drifted_partitions == ()
 
 
 def test_record_links_each_started_operation_to_its_run(
@@ -108,21 +114,17 @@ def test_record_links_each_started_operation_to_its_run(
 
     saved = repo.get(TableReconciliationId(REC_1))
     assert saved is not None
-    by_op = {op.operation.value: op for op in saved.operations}
-    assert (by_op["rewrite_data_files"].result, by_op["rewrite_data_files"].run_id) == (
-        OperationResult.STARTED,
-        TableMaintenanceRunId(RUN_1),
-    )
-    assert (by_op["expire_snapshots"].result, by_op["expire_snapshots"].run_id) == (
-        OperationResult.STARTED,
-        TableMaintenanceRunId(RUN_2),
-    )
-    assert by_op["rewrite_manifests"].run_id is None
+    assert saved.plan_start is PlanStart.STARTED
+    assert saved.run_ids == {
+        MaintenanceOperation.REWRITE_DATA_FILES: TableMaintenanceRunId(RUN_1),
+        MaintenanceOperation.EXPIRE_SNAPSHOTS: TableMaintenanceRunId(RUN_2),
+    }
+    assert MaintenanceOperation.REWRITE_MANIFESTS not in saved.run_ids
 
 
 def test_record_refuses_a_run_for_an_operation_not_planned(service: RecordTableReconciliationService) -> None:
     """A run id for an operation the plan did not start is refused."""
-    with pytest.raises(ValidationError, match="not a planned operation"):
+    with pytest.raises(ValidationError, match="maintenance plan"):
         service.execute(_input(run_ids={"rewrite_data_files": RUN_1, "rewrite_manifests": RUN_2}))
 
 
@@ -136,38 +138,62 @@ def test_record_refuses_a_run_for_an_operation_that_is_not_due(service: RecordTa
     }
     checks = (_due_check(), not_needed)
 
-    with pytest.raises(ValidationError, match="not a planned operation"):
+    with pytest.raises(ValidationError, match="maintenance plan"):
         service.execute(_input(checks=checks, run_ids={"rewrite_data_files": RUN_1, "rewrite_manifests": RUN_2}))
 
 
-def test_dry_run_due_becomes_would_start(
+def test_a_dry_run_keeps_its_due_assessment_and_has_nothing_to_start(
     service: RecordTableReconciliationService, repo: InMemoryTableReconciliationsRepo
 ) -> None:
-    """Dry run due becomes would start."""
+    """A dry run records the due assessment and nothing to start."""
     service.execute(_input(dry_run=True, run_ids={}))
 
     saved = repo.get(TableReconciliationId(REC_1))
     assert saved is not None
-    assert saved.operations[0].result is OperationResult.WOULD_START
-    assert saved.operations[0].run_id is None
+    assert saved.assessments[0].is_due is True
+    assert (saved.plan_start, saved.run_ids) == (PlanStart.NOTHING_TO_START, {})
+
+
+def test_a_manual_run_under_a_dry_run_records_its_started_runs(
+    service: RecordTableReconciliationService, repo: InMemoryTableReconciliationsRepo
+) -> None:
+    """A manual run under a dry-run policy started its requested operation, and the record says so."""
+    service.execute(_input(dry_run=True, checks=({**_due_check(), "reason": "manually_requested"},)))
+
+    saved = repo.get(TableReconciliationId(REC_1))
+    assert saved is not None
+    assert saved.dry_run is True
+    assert saved.plan_start is PlanStart.STARTED
+    assert saved.run_ids == {MaintenanceOperation.REWRITE_DATA_FILES: TableMaintenanceRunId(RUN_1)}
+
+
+def test_runs_for_a_dry_run_with_nothing_to_start_are_a_conflict(service: RecordTableReconciliationService) -> None:
+    """A dry run that planned nothing cannot have started a run."""
+    with pytest.raises(ConflictError, match="nothing_to_start"):
+        service.execute(_input(dry_run=True))
+
+
+def test_a_plan_both_started_and_failed_is_refused(service: RecordTableReconciliationService) -> None:
+    """A plan either started its runs or failed to start them."""
+    with pytest.raises(ValidationError, match="started or failed"):
+        service.execute(_input(run_start_failed=True))
 
 
 def test_failed_start_records_start_failed_without_run(
     service: RecordTableReconciliationService, repo: InMemoryTableReconciliationsRepo
 ) -> None:
-    """Failed start records start failed without run."""
+    """A failed start is recorded start failed, with no run."""
     service.execute(_input(run_ids={}, run_start_failed=True))
 
     saved = repo.get(TableReconciliationId(REC_1))
     assert saved is not None
-    assert saved.operations[0].result is OperationResult.START_FAILED
-    assert saved.operations[0].run_id is None
+    assert (saved.plan_start, saved.run_ids) == (PlanStart.START_FAILED, {})
 
 
-def test_the_other_reasons_map_to_their_results_and_next_eligible_is_parsed(
+def test_the_reasons_that_are_not_due_are_kept_and_next_eligible_is_parsed(
     service: RecordTableReconciliationService, repo: InMemoryTableReconciliationsRepo
 ) -> None:
-    """The reasons that are not due map to their results, and next eligible is parsed."""
+    """The reasons that are not due are kept as they are, nothing is started, and next eligible is parsed."""
     cooling = {
         "operation": "expire_snapshots",
         "reason": "in_run_cooldown",
@@ -181,29 +207,52 @@ def test_the_other_reasons_map_to_their_results_and_next_eligible_is_parsed(
 
     saved = repo.get(TableReconciliationId(REC_1))
     assert saved is not None
-    by_op = {op.operation.value: op for op in saved.operations}
-    assert by_op["expire_snapshots"].result is OperationResult.COOLING_DOWN
+    by_op = {a.operation.value: a for a in saved.assessments}
+    assert by_op["expire_snapshots"].reason is AssessmentReason.IN_RUN_COOLDOWN
     assert by_op["expire_snapshots"].next_eligible_at == datetime(2026, 11, 11, tzinfo=UTC)
-    assert by_op["remove_orphan_files"].result is OperationResult.OFF
-    assert by_op["rewrite_manifests"].result is OperationResult.NOT_NEEDED
-    assert by_op["rewrite_data_files"].result is OperationResult.NOT_CHECKED
+    assert by_op["remove_orphan_files"].reason is AssessmentReason.NOT_IN_POLICY
+    assert by_op["rewrite_manifests"].reason is AssessmentReason.AT_DESIRED_STATE
+    assert by_op["rewrite_data_files"].reason is AssessmentReason.NOT_REQUESTED
+    assert saved.plan_start is PlanStart.NOTHING_TO_START
 
 
-def test_a_failure_backoff_and_a_manual_intervention_map_to_their_results(
+def test_the_evidence_of_each_assessment_is_kept(
     service: RecordTableReconciliationService, repo: InMemoryTableReconciliationsRepo
 ) -> None:
-    """A failure backoff is recorded cooling down, and a needed manual intervention as needing attention."""
-    backoff = {"operation": "expire_snapshots", "reason": "in_failure_backoff", "measurements": []}
-    intervention = {"operation": "rewrite_data_files", "reason": "needs_manual_intervention", "measurements": []}
-    service.execute(_input(checks=(backoff, intervention), run_ids={}))
+    """A failure backoff keeps its last run and failures, a manual intervention its reason, a wait its last write."""
+    backoff = {
+        "operation": "expire_snapshots",
+        "reason": "in_failure_backoff",
+        "measurements": [],
+        "next_eligible_at": "2026-11-10T13:00:00+00:00",
+        "last_run_at": "2026-11-10T11:00:00+00:00",
+        "consecutive_failures": 2,
+    }
+    intervention = {
+        "operation": "rewrite_manifests",
+        "reason": "needs_manual_intervention",
+        "measurements": [],
+        "intervention_reason": "the job ran out of memory",
+    }
+    waiting = {
+        "operation": "rewrite_data_files",
+        "reason": "waiting_for_writes",
+        "measurements": [],
+        "next_eligible_at": "2026-11-10T12:02:00+00:00",
+        "last_written_at": "2026-11-10T11:59:00+00:00",
+    }
+    service.execute(_input(checks=(backoff, intervention, waiting), run_ids={}))
 
     saved = repo.get(TableReconciliationId(REC_1))
     assert saved is not None
-    by_op = {op.operation.value: op.result for op in saved.operations}
-    assert by_op == {
-        "expire_snapshots": OperationResult.COOLING_DOWN,
-        "rewrite_data_files": OperationResult.NEEDS_ATTENTION,
-    }
+    by_op = {a.operation.value: a for a in saved.assessments}
+    assert (by_op["expire_snapshots"].last_run_at, by_op["expire_snapshots"].consecutive_failures) == (
+        datetime(2026, 11, 10, 11, tzinfo=UTC),
+        2,
+    )
+    assert by_op["rewrite_manifests"].intervention_reason == "the job ran out of memory"
+    assert by_op["rewrite_data_files"].last_written_at == datetime(2026, 11, 10, 11, 59, tzinfo=UTC)
+    assert by_op["rewrite_data_files"].next_eligible_at == datetime(2026, 11, 10, 12, 2, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("reason", ["drifted", "run_cooldown_elapsed", "manually_requested"])
@@ -215,10 +264,8 @@ def test_every_due_reason_starts_its_run(
 
     saved = repo.get(TableReconciliationId(REC_1))
     assert saved is not None
-    assert (saved.operations[0].result, saved.operations[0].run_id) == (
-        OperationResult.STARTED,
-        TableMaintenanceRunId(RUN_1),
-    )
+    assert saved.plan_start is PlanStart.STARTED
+    assert saved.run_ids == {MaintenanceOperation.REWRITE_DATA_FILES: TableMaintenanceRunId(RUN_1)}
 
 
 def test_waiting_for_writes_is_recorded(
@@ -235,9 +282,9 @@ def test_waiting_for_writes_is_recorded(
 
     saved = repo.get(TableReconciliationId(REC_1))
     assert saved is not None
-    assert saved.operations[0].run_id is None
-    assert saved.operations[0].result is OperationResult.WAITING_FOR_WRITES
-    assert saved.operations[0].next_eligible_at == datetime(2026, 11, 10, 12, 2, tzinfo=UTC)
+    assert (saved.plan_start, saved.run_ids) == (PlanStart.NOTHING_TO_START, {})
+    assert saved.assessments[0].reason is AssessmentReason.WAITING_FOR_WRITES
+    assert saved.assessments[0].next_eligible_at == datetime(2026, 11, 10, 12, 2, tzinfo=UTC)
 
 
 def test_skip_is_recorded_with_reason(
@@ -250,7 +297,8 @@ def test_skip_is_recorded_with_reason(
     assert saved is not None
     assert saved.outcome is ReconciliationOutcome.SKIPPED
     assert saved.skip_reason == "table is paused"
-    assert saved.operations == ()
+    assert saved.assessments == ()
+    assert saved.plan_start is PlanStart.NOTHING_TO_START
 
 
 def test_records_older_than_thirty_days_are_purged(

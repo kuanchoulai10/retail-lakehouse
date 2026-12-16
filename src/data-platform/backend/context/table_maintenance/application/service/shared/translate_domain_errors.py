@@ -18,6 +18,9 @@ from context.table_maintenance.application.domain.model.table_maintenance_run im
     InvalidRunTransition,
     RunOperationMismatch,
 )
+from context.table_maintenance.application.domain.model.table_reconciliation import (
+    PlanStartAlreadyRecorded,
+)
 from context.table_maintenance.application.exceptions import (
     ConflictError,
     NotFoundError,
@@ -33,7 +36,8 @@ def translate_domain_errors() -> Iterator[None]:
     """Translate domain and repo errors into application exceptions.
 
     InvalidTableTransition, InvalidRunTransition, RunOperationMismatch,
-    StalePolicyVersion and StaleDiscoveryPolicyVersion become ConflictError, any other ValueError (which
+    PlanStartAlreadyRecorded, StalePolicyVersion and StaleDiscoveryPolicyVersion
+    become ConflictError, any other ValueError (which
     covers a broken invariant, an InvariantViolation whose text is one line)
     becomes ValidationError with its message, and a repo LookupError becomes
     NotFoundError. Application exceptions pass through.
@@ -44,6 +48,7 @@ def translate_domain_errors() -> Iterator[None]:
         InvalidTableTransition,
         InvalidRunTransition,
         RunOperationMismatch,
+        PlanStartAlreadyRecorded,
         StalePolicyVersion,
         StaleDiscoveryPolicyVersion,
     ) as exc:

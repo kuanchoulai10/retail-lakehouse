@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from context.table_maintenance.application.domain.model.shared import (
+    AssessmentReason,
+    DriftedPartition,
     MaintenanceOperation,
     Measurement,
     MeasurementComparison,
@@ -15,8 +17,8 @@ from context.table_maintenance.application.domain.model.shared import (
 )
 from context.table_maintenance.application.domain.model.table_maintenance_policy import TableMaintenancePolicyName
 from context.table_maintenance.application.domain.model.table_reconciliation import (
-    OperationOutcome,
-    OperationResult,
+    MaintenanceRunAssessment,
+    PlanStart,
     ReconciliationOutcome,
     TableReconciliation,
     WakeReason,
@@ -26,18 +28,20 @@ from context.table_maintenance.application.port.outbound.table_reconciliation.ta
 )
 
 __all__ = [
+    "AssessmentReason",
+    "DriftedPartition",
     "MaintenanceOperation",
+    "MaintenanceRunAssessment",
     "Measurement",
     "MeasurementComparison",
     "MeasurementUnit",
-    "TableMaintenancePolicyId",
-    "TableMaintenancePolicyName",
-    "TableMaintenanceRunId",
-    "OperationOutcome",
-    "OperationResult",
+    "PlanStart",
     "PolicyTarget",
     "ReconciliationOutcome",
     "TableId",
+    "TableMaintenancePolicyId",
+    "TableMaintenancePolicyName",
+    "TableMaintenanceRunId",
     "TableReconciliation",
     "TableReconciliationId",
     "TableReconciliationsRepo",

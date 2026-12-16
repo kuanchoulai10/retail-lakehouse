@@ -1101,10 +1101,11 @@ def test_scheduled_plan_checks_can_be_recorded(planner, tables_repo, catalog, po
     _observe(catalog, now)
     plan = _plan(planner, now)
     record = _record(plan, now)
-    results = {op.operation.value: op.result.value for op in record.operations}
-    assert results["rewrite_manifests"] == "off"
-    assert results["expire_snapshots"] == "cooling_down"
-    assert results["rewrite_data_files"] == "would_start"
+    results = {a.operation.value: a.reason.value for a in record.assessments}
+    assert results["rewrite_manifests"] == "not_in_policy"
+    assert results["expire_snapshots"] == "in_run_cooldown"
+    assert results["rewrite_data_files"] == "drifted"
+    assert record.plan_start.value == "nothing_to_start"
 
 
 def test_manual_plan_checks_can_be_recorded(planner, tables_repo, catalog, now):
@@ -1112,10 +1113,11 @@ def test_manual_plan_checks_can_be_recorded(planner, tables_repo, catalog, now):
     _table(tables_repo, now)
     _observe(catalog, now)
     plan = _plan(planner, now, ["rewrite_data_files"])
-    record = _record(plan, now)
-    results = {op.operation.value: op.result.value for op in record.operations}
-    assert results["rewrite_data_files"] == "would_start"
-    assert results["expire_snapshots"] == "not_checked"
+    record = _record(plan, now, run_ids={"rewrite_data_files": "mr-00000000000000000000000001"})
+    results = {a.operation.value: a.reason.value for a in record.assessments}
+    assert results["rewrite_data_files"] == "manually_requested"
+    assert results["expire_snapshots"] == "not_requested"
+    assert record.plan_start.value == "started"
 
 
 def test_a_waiting_check_can_be_recorded(planner, tables_repo, catalog, now):
@@ -1129,7 +1131,7 @@ def test_a_waiting_check_can_be_recorded(planner, tables_repo, catalog, now):
     )
     plan = _plan(planner, now)
     record = _record(plan, now)
-    results = {op.operation.value: op.result.value for op in record.operations}
+    results = {a.operation.value: a.reason.value for a in record.assessments}
     assert results["rewrite_data_files"] == "waiting_for_writes"
 
 
@@ -1342,10 +1344,10 @@ def test_manual_plan_starts_at_the_remembered_size(planner, tables_repo, catalog
 
 
 def test_reconciliation_records_needs_attention(planner, tables_repo, catalog, now):
-    """The needs-attention check of a plan is recorded as needs attention."""
+    """The needs-attention check of a plan is recorded as needing manual intervention."""
     table = _table(tables_repo, now)
     _observe(catalog, now)
     _mark_under_current_policy(planner, table, tables_repo, now)
     record = _record(_plan(planner, now), now)
-    results = {op.operation.value: op.result.value for op in record.operations}
-    assert results["rewrite_data_files"] == "needs_attention"
+    results = {a.operation.value: a.reason.value for a in record.assessments}
+    assert results["rewrite_data_files"] == "needs_manual_intervention"

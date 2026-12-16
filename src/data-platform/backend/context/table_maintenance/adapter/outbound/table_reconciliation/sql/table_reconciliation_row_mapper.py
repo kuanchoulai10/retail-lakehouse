@@ -6,12 +6,14 @@ from typing import TYPE_CHECKING, Any
 
 from context.table_maintenance.adapter.outbound.shared.sql import IsoDatetimeCodec
 from context.table_maintenance.application.port.outbound.table_reconciliation import (
+    AssessmentReason,
+    DriftedPartition,
     MaintenanceOperation,
+    MaintenanceRunAssessment,
     Measurement,
     MeasurementComparison,
     MeasurementUnit,
-    OperationOutcome,
-    OperationResult,
+    PlanStart,
     PolicyTarget,
     ReconciliationOutcome,
     TableId,
@@ -24,6 +26,8 @@ from context.table_maintenance.application.port.outbound.table_reconciliation im
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy import RowMapping
 
 
@@ -48,24 +52,46 @@ def _decode_measurement(data: dict[str, Any]) -> Measurement:
     )
 
 
-def _encode_operation(op: OperationOutcome) -> dict[str, Any]:
+def _encode_assessment(a: MaintenanceRunAssessment) -> dict[str, Any]:
     return {
-        "operation": op.operation.value,
-        "result": op.result.value,
-        "measurements": [_encode_measurement(m) for m in op.measurements],
-        "next_eligible_at": IsoDatetimeCodec.encode(op.next_eligible_at),
-        "run_id": None if op.run_id is None else op.run_id.value,
+        "operation": a.operation.value,
+        "reason": a.reason.value,
+        "measurements": [_encode_measurement(m) for m in a.measurements],
+        "next_eligible_at": IsoDatetimeCodec.encode(a.next_eligible_at),
+        "last_run_at": IsoDatetimeCodec.encode(a.last_run_at),
+        "last_written_at": IsoDatetimeCodec.encode(a.last_written_at),
+        "consecutive_failures": a.consecutive_failures,
+        "intervention_reason": a.intervention_reason,
     }
 
 
-def _decode_operation(data: dict[str, Any]) -> OperationOutcome:
-    return OperationOutcome(
+def _decode_assessment(data: dict[str, Any]) -> MaintenanceRunAssessment:
+    return MaintenanceRunAssessment(
         operation=MaintenanceOperation(data["operation"]),
-        result=OperationResult(data["result"]),
+        reason=AssessmentReason(data["reason"]),
         measurements=tuple(_decode_measurement(m) for m in data["measurements"]),
         next_eligible_at=IsoDatetimeCodec.decode(data["next_eligible_at"]),
-        run_id=None if data["run_id"] is None else TableMaintenanceRunId(data["run_id"]),
+        last_run_at=IsoDatetimeCodec.decode(data["last_run_at"]),
+        last_written_at=IsoDatetimeCodec.decode(data["last_written_at"]),
+        consecutive_failures=data["consecutive_failures"],
+        intervention_reason=data["intervention_reason"],
     )
+
+
+def _encode_drifted_partition(p: DriftedPartition) -> dict[str, Any]:
+    return {"spec_id": p.spec_id, "values": list(p.values), "since": IsoDatetimeCodec.encode(p.since)}
+
+
+def _decode_drifted_partition(data: dict[str, Any]) -> DriftedPartition:
+    return DriftedPartition(spec_id=data["spec_id"], values=tuple(data["values"]), since=_since(data["since"]))
+
+
+def _since(value: str | None) -> datetime:
+    since = IsoDatetimeCodec.decode(value)
+    if since is None:
+        msg = "a drifted partition needs the time it drifted"
+        raise ValueError(msg)
+    return since
 
 
 class TableReconciliationRowMapper:
@@ -82,7 +108,10 @@ class TableReconciliationRowMapper:
             "dry_run": rec.dry_run,
             "outcome": rec.outcome.value,
             "skip_reason": rec.skip_reason,
-            "operations_json": [_encode_operation(op) for op in rec.operations],
+            "assessments_json": [_encode_assessment(a) for a in rec.assessments],
+            "drifted_partitions_json": [_encode_drifted_partition(p) for p in rec.drifted_partitions],
+            "plan_start": rec.plan_start.value,
+            "run_ids_json": {operation.value: run_id.value for operation, run_id in rec.run_ids.items()},
             "policy_id": rec.policy_id.value,
             "policy_name": rec.policy_name.value,
             "policy_version": rec.policy_version,
@@ -101,7 +130,13 @@ class TableReconciliationRowMapper:
             dry_run=row["dry_run"],
             outcome=ReconciliationOutcome(row["outcome"]),
             skip_reason=row["skip_reason"],
-            operations=tuple(_decode_operation(d) for d in row["operations_json"]),
+            assessments=tuple(_decode_assessment(d) for d in row["assessments_json"]),
+            drifted_partitions=tuple(_decode_drifted_partition(d) for d in row["drifted_partitions_json"]),
+            plan_start=PlanStart(row["plan_start"]),
+            run_ids={
+                MaintenanceOperation(operation): TableMaintenanceRunId(run_id)
+                for operation, run_id in row["run_ids_json"].items()
+            },
             policy_id=TableMaintenancePolicyId(row["policy_id"]),
             policy_name=TableMaintenancePolicyName(value=row["policy_name"]),
             policy_version=row["policy_version"],
