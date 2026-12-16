@@ -528,6 +528,20 @@ def test_a_skipped_plan_carries_them(planner, tables_repo, catalog, reconciliati
     assert (len(previous), _latest(reconciliations).drifted_partitions) == (3, previous)
 
 
+def test_a_selected_spec_without_partition_fields_compacts_the_whole_table(planner, tables_repo, catalog, now):
+    """Partitions of a spec whose fields are all void beside another spec's compact the whole table."""
+    void = _field("old").with_changes(field_id=1001, transform="void")
+    _table(tables_repo, now)
+    _observe(
+        catalog,
+        now,
+        specs=[_spec(0, _field("region")), _spec(1, void)],
+        partitions=[_partition(0, ["eu"]), _partition(1, [None])],
+    )
+    compaction = _plan(planner, now).operations[0]
+    assert (compaction.operation, _selected(compaction)) == ("rewrite_data_files", [])
+
+
 def test_the_plan_uses_the_injected_selection(tables_repo, catalog, resolve_applicable_policy, now):
     """The plan assesses with the partition selection it was given."""
     free = reconcile_service_on_fakes(
