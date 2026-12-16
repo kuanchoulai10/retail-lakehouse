@@ -99,7 +99,14 @@ def plan_of(
     cooldowns: OperationCooldowns = PLATFORM,
 ) -> MaintenancePlan:
     """Return the plan of the table's maintenance assessment, as the planner builds it."""
-    return assess_maintenance(table, policy, observation, now, cooldowns=cooldowns).plan()
+    return assess_maintenance(
+        table.maintenance_state(),
+        policy,
+        observation,
+        now,
+        previous_drifted=table.over_target_partitions,
+        cooldowns=cooldowns,
+    ).plan()
 
 
 def ops(plan):

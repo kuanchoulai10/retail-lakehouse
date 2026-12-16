@@ -120,6 +120,13 @@ def snaps(n, old):
     )
 
 
+def assess_table(t: Table, policy: MaintenancePolicyContent, o: TableObservation, now: datetime, **settings):
+    """Assess the table's maintenance state, tracking from the drifted partitions the table holds."""
+    return assess_maintenance(
+        t.maintenance_state(), policy, o, now, previous_drifted=t.over_target_partitions, **settings
+    )
+
+
 def assess(
     t: Table,
     o: TableObservation,
@@ -128,7 +135,7 @@ def assess(
     cooldowns: OperationCooldowns = PLATFORM,
 ) -> OperationAssessment:
     """Assess the table and return the assessment of one operation."""
-    assessment = assess_maintenance(t, policy, o, NOW, cooldowns=cooldowns)
+    assessment = assess_table(t, policy, o, NOW, cooldowns=cooldowns)
     assert [a.operation for a in assessment.operations] == list(Op.ordered())
     return next(a for a in assessment.operations if a.operation == op)
 
@@ -477,7 +484,7 @@ def test_plan_equals_due_operations():
         manifests=(ManifestStats(length_bytes=MIB),) * 6,
         snapshots=snaps(12, 11),
     )
-    assessment = assess_maintenance(t, DEFAULT, o, NOW, cooldowns=PLATFORM)
+    assessment = assess_table(t, DEFAULT, o, NOW, cooldowns=PLATFORM)
     assert [a.reason for a in assessment.operations] == [
         AssessmentReason.DRIFTED,
         AssessmentReason.IN_RUN_COOLDOWN,
@@ -510,7 +517,7 @@ def test_needs_attention_blocks_only_its_operation():
     """A marked operation is not planned, whatever policy applies (reconcile lifts stale marks); the others are."""
     t = _needing_attention(Op.REWRITE_DATA_FILES)
     o = obs(partitions=(part(10),), snapshots=snaps(12, 11))
-    assessment = assess_maintenance(t, DEFAULT, o, NOW)
+    assessment = assess_table(t, DEFAULT, o, NOW)
     rdf = next(a for a in assessment.operations if a.operation == Op.REWRITE_DATA_FILES)
     assert rdf.reason == AssessmentReason.NEEDS_MANUAL_INTERVENTION
     assert rdf.planned is None
@@ -557,14 +564,14 @@ def _compaction_of(assessment):
 def test_per_partition_plans_only_the_partitions_over_target():
     """Per partition, only the partitions over the target are planned, most reducible files first."""
     o = obs(partitions=(part(9, value=1), part(1, value=2), part(7, value=3)))
-    a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
+    a = _compaction_of(assess_table(table(), compaction(), o, NOW))
     assert a.planned.partitions == (o.partitions[0], o.partitions[2])
 
 
 def test_the_job_takes_at_most_the_cap():
     """A job takes at most the platform's partitions per job; the rest stay over the target."""
     o = obs(partitions=tuple(part(6 + i, value=i) for i in range(12)))
-    a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW, partition_selection=SELECTION))
+    a = _compaction_of(assess_table(table(), compaction(), o, NOW, partition_selection=SELECTION))
     assert a.planned.partitions == tuple(sorted(o.partitions, key=lambda p: -p.data_file_count))[:10]
     assert len(a.planned.partitions) == 10
     assert _measurement(a, "selected_partitions").observed == 10
@@ -574,7 +581,7 @@ def test_the_job_takes_at_most_the_cap():
 
 def test_all_partitions_under_target_is_not_due():
     """With every partition under the target nothing is selected, waiting or tracked."""
-    result = assess_maintenance(table(), compaction(), obs(partitions=(part(3),)), NOW)
+    result = assess_table(table(), compaction(), obs(partitions=(part(3),)), NOW)
     a = _compaction_of(result)
     assert a.reason == AssessmentReason.AT_DESIRED_STATE
     assert (_measurement(a, "selected_partitions").observed, _measurement(a, "waiting_partitions").observed) == (0, 0)
@@ -584,7 +591,7 @@ def test_all_partitions_under_target_is_not_due():
 def test_every_partition_being_written_waits():
     """When every partition over the target is being written the compaction waits for writes."""
     o = obs(partitions=tuple(written(part(9, value=v), NOW - timedelta(seconds=30)) for v in (1, 2)))
-    a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
+    a = _compaction_of(assess_table(table(), compaction(), o, NOW))
     assert (a.reason, a.planned, a.next_eligible_at) == (
         AssessmentReason.WAITING_FOR_WRITES,
         None,
@@ -596,7 +603,7 @@ def test_every_partition_being_written_waits():
 def test_some_waiting_some_selected_is_due():
     """A partition that waits does not hold back one that may run."""
     o = obs(partitions=(written(part(9, value=1), NOW - timedelta(seconds=30)), part(9, value=2)))
-    a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
+    a = _compaction_of(assess_table(table(), compaction(), o, NOW))
     assert a.reason == AssessmentReason.DRIFTED
     assert (_measurement(a, "selected_partitions").observed, _measurement(a, "waiting_partitions").observed) == (1, 1)
 
@@ -606,7 +613,7 @@ def test_a_partition_over_target_for_an_hour_runs_while_written():
     hot = written(part(9, value=1), NOW - timedelta(seconds=10))
     t = table()
     t.record_over_target_partitions((DriftedPartition(spec_id=0, values=(1,), since=NOW - timedelta(minutes=61)),))
-    a = _compaction_of(assess_maintenance(t, compaction(), obs(partitions=(hot,)), NOW))
+    a = _compaction_of(assess_table(t, compaction(), obs(partitions=(hot,)), NOW))
     assert a.planned.partitions == (hot,)
 
 
@@ -615,7 +622,7 @@ def test_waiting_and_cooldown_reads_cooldown():
     t = table()
     t.record_operation_result(Op.REWRITE_DATA_FILES, True, NOW - timedelta(minutes=10), size=ComputeSize.S)
     o = obs(partitions=(written(part(9), NOW - timedelta(seconds=30)),))
-    a = _compaction_of(assess_maintenance(t, compaction(), o, NOW))
+    a = _compaction_of(assess_table(t, compaction(), o, NOW))
     assert (a.reason, a.next_eligible_at) == (
         AssessmentReason.IN_RUN_COOLDOWN,
         NOW - timedelta(minutes=10) + PLATFORM.rewrite_data_files,
@@ -626,7 +633,7 @@ def test_waiting_and_cooldown_reads_cooldown():
 def test_waiting_and_needs_attention_reads_needs_attention():
     """A compaction that waits and needs attention says so, and the over-target partitions are still tracked."""
     t = _needing_attention(Op.REWRITE_DATA_FILES)
-    result = assess_maintenance(t, compaction(), obs(partitions=(written(part(9), NOW),)), NOW)
+    result = assess_table(t, compaction(), obs(partitions=(written(part(9), NOW),)), NOW)
     a = _compaction_of(result)
     assert (a.reason, a.planned, a.next_eligible_at) == (AssessmentReason.NEEDS_MANUAL_INTERVENTION, None, None)
     assert len(result.drifted_partitions) == 1
@@ -637,7 +644,7 @@ def test_the_assessment_returns_the_tracked_partitions():
     t = table()
     t.record_over_target_partitions((DriftedPartition(spec_id=0, values=(3,), since=NOW - timedelta(hours=2)),))
     o = obs(partitions=(part(9, value=1), part(1, value=2), part(9, value=3)))
-    assert assess_maintenance(t, compaction(), o, NOW).drifted_partitions == (
+    assert assess_table(t, compaction(), o, NOW).drifted_partitions == (
         DriftedPartition(spec_id=0, values=(1,), since=NOW),
         DriftedPartition(spec_id=0, values=(3,), since=NOW - timedelta(hours=2)),
     )
@@ -647,7 +654,7 @@ def test_tracking_continues_during_cooldown():
     """A cooldown does not hide the over-target partitions, so their since is not restarted."""
     t = table()
     t.record_operation_result(Op.REWRITE_DATA_FILES, True, NOW - timedelta(minutes=10), size=ComputeSize.S)
-    result = assess_maintenance(t, compaction(), obs(partitions=(part(9),)), NOW)
+    result = assess_table(t, compaction(), obs(partitions=(part(9),)), NOW)
     assert _compaction_of(result).reason == AssessmentReason.IN_RUN_COOLDOWN
     assert len(result.drifted_partitions) == 1
 
@@ -655,7 +662,7 @@ def test_tracking_continues_during_cooldown():
 def test_per_table_ignores_quiet_and_the_cap():
     """Per table, the whole table is compacted with no cap, no quiet period and no tracking."""
     o = obs(partitions=tuple(written(part(9, value=i), NOW) for i in range(12)))
-    result = assess_maintenance(table(), compaction(per=CompactionUnit.TABLE), o, NOW)
+    result = assess_table(table(), compaction(per=CompactionUnit.TABLE), o, NOW)
     a = _compaction_of(result)
     assert (a.reason, a.planned.partitions, result.drifted_partitions) == (AssessmentReason.DRIFTED, (), ())
 
@@ -663,7 +670,7 @@ def test_per_table_ignores_quiet_and_the_cap():
 def test_no_compaction_block_tracks_nothing():
     """A policy without a compaction block tracks no partition."""
     policy = DEFAULT.with_changes(rewrite_data_files=None)
-    assert assess_maintenance(table(), policy, obs(partitions=(part(9),)), NOW).drifted_partitions == ()
+    assert assess_table(table(), policy, obs(partitions=(part(9),)), NOW).drifted_partitions == ()
 
 
 def test_partitions_of_an_older_spec_are_selected():
@@ -675,7 +682,7 @@ def test_partitions_of_an_older_spec_are_selected():
         ),
     )
     o = obs(specs=(DAY_SPEC, month), partitions=(part(9, value=1), part(8, spec_id=1, value=2)))
-    a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
+    a = _compaction_of(assess_table(table(), compaction(), o, NOW))
     assert {p.spec_id for p in a.planned.partitions} == {0, 1}
 
 
@@ -691,7 +698,7 @@ def test_a_selected_unpartitioned_partition_plans_the_whole_table():
         total_data_file_size_bytes=0,
     )
     o = obs(specs=(DAY_SPEC, flat), partitions=(part(9, value=1), unpartitioned))
-    a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
+    a = _compaction_of(assess_table(table(), compaction(), o, NOW))
     assert (a.reason, a.planned.partitions) == (AssessmentReason.DRIFTED, ())
 
 
@@ -710,7 +717,7 @@ def test_an_unpartitioned_partition_under_the_target_does_not_widen_the_plan():
     """The whole-table rule looks at the selection only: a flat partition under the target is not in it."""
     flat = PartitionSpecInfo(spec_id=1, fields=())
     o = obs(specs=(DAY_SPEC, flat), partitions=(part(9, value=1), _flat(2)))
-    a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
+    a = _compaction_of(assess_table(table(), compaction(), o, NOW))
     assert a.planned.partitions == (o.partitions[0],)
 
 
@@ -718,7 +725,7 @@ def test_an_unpartitioned_partition_that_waits_does_not_widen_the_plan():
     """A flat partition over the target that waits for writes is not selected, so the plan stays partitioned."""
     flat = PartitionSpecInfo(spec_id=1, fields=())
     o = obs(specs=(DAY_SPEC, flat), partitions=(part(9, value=1), written(_flat(9), NOW)))
-    a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
+    a = _compaction_of(assess_table(table(), compaction(), o, NOW))
     assert a.planned.partitions == (o.partitions[0],)
     assert _measurement(a, "waiting_partitions").observed == 1
 
@@ -726,21 +733,21 @@ def test_an_unpartitioned_partition_that_waits_does_not_widen_the_plan():
 def test_a_partition_of_an_unknown_spec_under_the_target_does_not_widen_the_plan():
     """A partition whose spec the observation does not list, under the target, is not in the selection."""
     o = obs(partitions=(part(9, value=1), _flat(2, spec_id=7)))
-    a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
+    a = _compaction_of(assess_table(table(), compaction(), o, NOW))
     assert a.planned.partitions == (o.partitions[0],)
 
 
 def test_a_selected_partition_of_an_unknown_spec_plans_the_whole_table():
     """A selected partition whose spec the observation does not list plans the whole table."""
     o = obs(partitions=(part(9, value=1), _flat(9, spec_id=7)))
-    a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
+    a = _compaction_of(assess_table(table(), compaction(), o, NOW))
     assert (a.reason, a.planned.partitions) == (AssessmentReason.DRIFTED, ())
 
 
 def test_a_non_finite_partition_over_target_is_due_but_not_tracked():
     """A partition with a NaN value is still compacted when over the target, but left out of the record."""
     nan = part(9, value=float("nan"))
-    result = assess_maintenance(table(), compaction(), obs(partitions=(nan,)), NOW)
+    result = assess_table(table(), compaction(), obs(partitions=(nan,)), NOW)
     a = _compaction_of(result)
     assert (a.reason, a.planned.partitions, result.drifted_partitions) == (AssessmentReason.DRIFTED, (nan,), ())
 
@@ -840,10 +847,10 @@ def test_all_partitions_waiting_gives_the_latest_write_among_them():
         written(part(9, value=2), NOW - timedelta(seconds=20)),
         written(part(9, value=3), NOW - timedelta(seconds=40)),
     )
-    a = _compaction_of(assess_maintenance(table(), compaction(), obs(partitions=waiting), NOW))
+    a = _compaction_of(assess_table(table(), compaction(), obs(partitions=waiting), NOW))
     assert a.reason == AssessmentReason.WAITING_FOR_WRITES
     assert a.last_written_at == max(p.last_written_at for p in waiting if p.last_written_at is not None)
-    selected = _compaction_of(assess_maintenance(table(), compaction(), obs(partitions=(part(9),)), NOW))
+    selected = _compaction_of(assess_table(table(), compaction(), obs(partitions=(part(9),)), NOW))
     assert selected.last_written_at is None
 
 

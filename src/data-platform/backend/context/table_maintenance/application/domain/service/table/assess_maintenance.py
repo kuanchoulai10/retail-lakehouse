@@ -51,9 +51,9 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from context.table_maintenance.application.domain.model.table import (
+        MaintenanceState,
         OperationCooldowns,
         PartitionSelectionSettings,
-        Table,
     )
 
 DEFAULT_SMALL_MANIFEST_BYTES = 8 * 1024 * 1024
@@ -61,15 +61,19 @@ MANIFEST_TARGET_SIZE_PROPERTY = "commit.manifest.target-size-bytes"
 
 
 def assess_maintenance(
-    table: Table,
+    state: MaintenanceState,
     policy: MaintenancePolicyContent,
     observation: TableObservation,
     now: datetime,
     *,
+    previous_drifted: tuple[DriftedPartition, ...],
     cooldowns: OperationCooldowns = DEFAULT_OPERATION_COOLDOWNS,
     partition_selection: PartitionSelectionSettings = DEFAULT_PARTITION_SELECTION_SETTINGS,
 ) -> MaintenanceAssessment:
-    """Make one maintenance run assessment per operation of a table against a policy, regardless of the table's status.
+    """Make one maintenance run assessment per operation of a table's maintenance state against a policy.
+
+    The table's status is not read: whether to skip it is the caller's decision. ``previous_drifted``
+    are the drifted partitions the last reconciliation recorded, whose ``since`` the tracking keeps.
 
     An operation whose block the policy leaves out is ``not_in_policy``. Compaction, manifest
     rewriting and snapshot expiry are ``drifted`` when the table is off their desired state: more
@@ -94,7 +98,7 @@ def assess_maintenance(
     can record them.
     """
     assessed = [
-        _assess(op, table, policy, observation, now, cooldowns, partition_selection)
+        _assess(op, state, policy, observation, now, previous_drifted, cooldowns, partition_selection)
         for op in MaintenanceOperation.ordered()
     ]
     return MaintenanceAssessment(
@@ -106,10 +110,11 @@ def assess_maintenance(
 
 def _assess(
     op: MaintenanceOperation,
-    table: Table,
+    table_state: MaintenanceState,
     policy: MaintenancePolicyContent,
     observation: TableObservation,
     now: datetime,
+    previous_drifted: tuple[DriftedPartition, ...],
     cooldowns: OperationCooldowns,
     partition_selection: PartitionSelectionSettings,
 ) -> tuple[OperationAssessment, tuple[DriftedPartition, ...]]:
@@ -120,8 +125,8 @@ def _assess(
     """
     if policy.spec_for(op) is None:
         return OperationAssessment(operation=op, reason=AssessmentReason.NOT_IN_POLICY), ()
-    measured, planned, tracked = _measure(op, table, policy, observation, now, partition_selection)
-    state = table.operation_state(op)
+    measured, planned, tracked = _measure(op, policy, observation, now, previous_drifted, partition_selection)
+    state = table_state.operation_state(op)
     measured = measured.with_changes(last_run_at=state.last_attempt_at, consecutive_failures=state.consecutive_failures)
     waiting = measured.reason == AssessmentReason.WAITING_FOR_WRITES
     if op == MaintenanceOperation.REMOVE_ORPHAN_FILES:
@@ -162,10 +167,10 @@ def _assess(
 
 def _measure(
     op: MaintenanceOperation,
-    table: Table,
     policy: MaintenancePolicyContent,
     observation: TableObservation,
     now: datetime,
+    previous_drifted: tuple[DriftedPartition, ...],
     partition_selection: PartitionSelectionSettings,
 ) -> tuple[OperationAssessment, PlannedOperation | None, tuple[DriftedPartition, ...]]:
     """Return the not-due assessment with its measurements, the operation to plan if due, and the tracked partitions.
@@ -174,7 +179,9 @@ def _measure(
     """
     match op:
         case MaintenanceOperation.REWRITE_DATA_FILES if policy.rewrite_data_files is not None:
-            return _measure_compaction(policy.rewrite_data_files, observation, table, now, partition_selection)
+            return _measure_compaction(
+                policy.rewrite_data_files, observation, previous_drifted, now, partition_selection
+            )
         case MaintenanceOperation.REWRITE_MANIFESTS if policy.rewrite_manifests is not None:
             return _measure_manifests(policy.rewrite_manifests, observation), None, ()
         case MaintenanceOperation.EXPIRE_SNAPSHOTS if policy.expire_snapshots is not None:
@@ -202,7 +209,7 @@ def _over(key: str, observed: int, at_most: int) -> Measurement:
 def _measure_compaction(
     spec: RewriteDataFilesSpec,
     observation: TableObservation,
-    table: Table,
+    previous_drifted: tuple[DriftedPartition, ...],
     now: datetime,
     partition_selection: PartitionSelectionSettings,
 ) -> tuple[OperationAssessment, PlannedOperation | None, tuple[DriftedPartition, ...]]:
@@ -238,7 +245,7 @@ def _measure_compaction(
         return measured, None, ()
     qualifying = [(p, r) for p, r in reducible if r > at_most]
     total = sum(r for _, r in qualifying)
-    tracked = track_drifted_partitions(table.over_target_partitions, [p for p, _ in qualifying], now)
+    tracked = track_drifted_partitions(previous_drifted, [p for p, _ in qualifying], now)
     selection = select_compaction_partitions(qualifying, tracked, now, partition_selection)
     measured = base.with_changes(
         measured=total,

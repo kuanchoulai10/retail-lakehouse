@@ -12,30 +12,28 @@ from context.table_maintenance.application.service.table_maintenance_run import 
 from context.table_maintenance.application.service.table_reconciliation import IssueTableReconciliationIdService
 from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.use_case_fakes import (
     FakeCreateRuns,
-    FakePlan,
-    FakeRecordReconciliation,
+    FakeReconcile,
+    FakeRecordStart,
     FakeSkip,
 )
 
 if TYPE_CHECKING:
     from temporalio.client import Client
 
-    from context.table_maintenance.application.port.inbound.table import (
-        PlanTableMaintenanceUseCase,
-    )
     from context.table_maintenance.application.port.inbound.table_maintenance_run import (
         CreateTableMaintenanceRunsUseCase,
         SkipTableMaintenanceRunUseCase,
     )
     from context.table_maintenance.application.port.inbound.table_reconciliation import (
-        RecordTableReconciliationUseCase,
+        ReconcileTableUseCase,
+        RecordReconciliationStartUseCase,
     )
 
 
 def table_reconciliation_activities_with_fakes(
     *,
-    plan: PlanTableMaintenanceUseCase | None = None,
-    record: RecordTableReconciliationUseCase | None = None,
+    reconcile: ReconcileTableUseCase | None = None,
+    record_start: RecordReconciliationStartUseCase | None = None,
     create_runs: CreateTableMaintenanceRunsUseCase | None = None,
     skip: SkipTableMaintenanceRunUseCase | None = None,
     client: Client | None = None,
@@ -45,8 +43,8 @@ def table_reconciliation_activities_with_fakes(
 ) -> TableReconciliationActivities:
     """Build the reconciliation activities with the real id services and a fake for each other use case not given."""
     return TableReconciliationActivities(
-        plan=plan or FakePlan(),
-        record=record or FakeRecordReconciliation(),
+        reconcile=reconcile or FakeReconcile(),
+        record_start=record_start or FakeRecordStart(),
         create_runs=create_runs or FakeCreateRuns(),
         skip=skip or FakeSkip(),
         issue_reconciliation_id=IssueTableReconciliationIdService(),

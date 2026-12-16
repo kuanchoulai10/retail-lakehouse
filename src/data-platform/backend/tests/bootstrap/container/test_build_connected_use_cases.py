@@ -19,14 +19,15 @@ from context.table_maintenance.adapter.hybrid.temporal.outbound.shared import (
     AsyncLoopBridge,
 )
 from context.table_maintenance.adapter.outbound.table.sql import TableMetricsSqlStore
+from context.table_maintenance.adapter.outbound.table_reconciliation.sql import TableReconciliationsSqlRepo
 from context.table_maintenance.application.port.inbound.table_maintenance_policy import (
     ListTableMaintenancePoliciesUseCaseInput,
 )
 from context.table_maintenance.application.port.inbound.table_maintenance_run import GetPlatformSettingsUseCaseInput
-from context.table_maintenance.application.service.table import PlanTableMaintenanceService
 from context.table_maintenance.application.service.table_maintenance_run import (
     RecordTableMaintenanceOperationResultService,
 )
+from context.table_maintenance.application.service.table_reconciliation import ReconcileTableService
 from tests.bootstrap.container.container_support import sqlite_settings
 
 if TYPE_CHECKING:
@@ -96,8 +97,8 @@ def test_the_planner_reads_the_cooldowns_the_settings_say(tmp_path):
     finally:
         bridge.close()
 
-    planner = use_cases.plan_table_maintenance
-    assert isinstance(planner, PlanTableMaintenanceService)
+    planner = use_cases.reconcile_table
+    assert isinstance(planner, ReconcileTableService)
     expected = build_operation_cooldowns(settings.maintenance)
     assert expected.failure_backoff_cap == timedelta(hours=2)
     assert expected.rewrite_data_files == timedelta(seconds=60)
@@ -118,15 +119,15 @@ def test_the_planner_reads_the_partition_selection_the_settings_say(tmp_path):
     finally:
         bridge.close()
 
-    planner = use_cases.plan_table_maintenance
-    assert isinstance(planner, PlanTableMaintenanceService)
+    planner = use_cases.reconcile_table
+    assert isinstance(planner, ReconcileTableService)
     expected = build_partition_selection_settings(settings.maintenance)
     assert expected.quiet_period == timedelta(0)
     assert planner._partition_selection == expected  # noqa: SLF001
 
 
-def test_the_planner_saves_the_metrics_in_sql(tmp_path):
-    """The built plan service keeps the table metrics in the SQL store."""
+def test_the_planner_saves_the_metrics_and_the_reconciliations_in_sql(tmp_path):
+    """The built reconcile service keeps the table metrics and the reconciliations in SQL."""
     settings = sqlite_settings()
     settings.database.sqlite.path = str(tmp_path / "tm.db")
 
@@ -139,9 +140,10 @@ def test_the_planner_saves_the_metrics_in_sql(tmp_path):
     finally:
         bridge.close()
 
-    planner = use_cases.plan_table_maintenance
-    assert isinstance(planner, PlanTableMaintenanceService)
+    planner = use_cases.reconcile_table
+    assert isinstance(planner, ReconcileTableService)
     assert isinstance(planner._metrics_store, TableMetricsSqlStore)  # noqa: SLF001
+    assert isinstance(planner._reconciliations_repo, TableReconciliationsSqlRepo)  # noqa: SLF001
 
 
 def test_the_platform_settings_page_reads_the_settings_the_components_run_on(tmp_path):

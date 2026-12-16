@@ -23,6 +23,9 @@ from context.table_maintenance.application.domain.model.table.discovery_applied 
 from context.table_maintenance.application.domain.model.table.invalid_table_transition import (
     InvalidTableTransition,
 )
+from context.table_maintenance.application.domain.model.table.maintenance_state import (
+    MaintenanceState,
+)
 from context.table_maintenance.application.domain.model.table.metric_time_range import (
     MetricTimeRange,
 )
@@ -68,6 +71,7 @@ __all__ = [
     "AttentionMark",
     "DiscoveryApplied",
     "InvalidTableTransition",
+    "MaintenanceState",
     "MetricTimeRange",
     "OperationCooldowns",
     "OperationState",

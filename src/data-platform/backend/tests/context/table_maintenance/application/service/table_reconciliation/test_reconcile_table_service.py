@@ -1,8 +1,9 @@
-"""Test the reconcile planning, submission and job services."""
+"""Test the ReconcileTableService: one reconciliation of a table decides its plan and saves the reconciliation."""
 
 from __future__ import annotations
 
 import copy
+import itertools
 from datetime import timedelta
 from typing import Any
 
@@ -46,11 +47,8 @@ from context.table_maintenance.application.domain.model.table_maintenance_policy
     ScheduleTrigger,
     TableMaintenancePolicyName,
 )
-from context.table_maintenance.application.exceptions import ValidationError
-from context.table_maintenance.application.port.inbound.table import (
-    PlanTableMaintenanceUseCaseInput,
-    PlanTableMaintenanceUseCaseOutput,
-)
+from context.table_maintenance.application.domain.model.table_reconciliation import PlanStart, ReconciliationOutcome
+from context.table_maintenance.application.exceptions import ConcurrentUpdateError, ValidationError
 from context.table_maintenance.application.port.inbound.table_maintenance_policy import (
     AttachTableMaintenancePolicyUseCaseInput,
     CreateTableMaintenancePolicyUseCaseInput,
@@ -58,18 +56,16 @@ from context.table_maintenance.application.port.inbound.table_maintenance_policy
     UpdateTableMaintenancePolicyUseCaseInput,
 )
 from context.table_maintenance.application.port.inbound.table_reconciliation import (
-    RecordTableReconciliationUseCaseInput,
+    ReconcileTableUseCaseInput,
+    ReconcileTableUseCaseOutput,
 )
-from context.table_maintenance.application.service.table import PlanTableMaintenanceService
 from context.table_maintenance.application.service.table_maintenance_policy import (
     AttachTableMaintenancePolicyService,
     CreateTableMaintenancePolicyService,
     DetachTableMaintenancePolicyService,
     UpdateTableMaintenancePolicyService,
 )
-from context.table_maintenance.application.service.table_reconciliation import (
-    RecordTableReconciliationService,
-)
+from context.table_maintenance.application.service.table_reconciliation import ReconcileTableService
 from tests.context.table_maintenance.discovery_decision_samples import MANAGED, UNMANAGED
 from tests.context.table_maintenance.fakes.in_memory_catalogs_repo import InMemoryCatalogsRepo
 from tests.context.table_maintenance.fakes.in_memory_namespaces_repo import InMemoryNamespacesRepo
@@ -77,15 +73,16 @@ from tests.context.table_maintenance.fakes.in_memory_table_reconciliations_repo 
     InMemoryTableReconciliationsRepo,
 )
 from tests.context.table_maintenance.fakes.in_memory_tables_repo import InMemoryTablesRepo
-from tests.context.table_maintenance.fakes.plan_service_on_fakes import plan_service_on_fakes
 from tests.context.table_maintenance.fakes.policy_with_only_operation import policy_with_only_operation
 from tests.context.table_maintenance.fakes.policy_with_operation import policy_with_operation
+from tests.context.table_maintenance.fakes.reconcile_service_on_fakes import reconcile_service_on_fakes
 from tests.context.table_maintenance.fakes.recording_send_table_change_gateway import (
     RecordingSendTableChangeGateway,
 )
+from tests.context.table_maintenance.fakes.saved_reconciliation import saved_reconciliation
 from tests.context.table_maintenance.fakes.track_calls import track_calls
 
-REC_1 = "rc-00000000000000000000000001"
+_IDS = (f"rc-{n:026d}" for n in itertools.count(1))
 
 NAME = TableName(catalog="iceberg", namespace="sales", table="orders")
 KEY = ("iceberg", "sales", "orders")
@@ -174,9 +171,17 @@ def policies(policies_repo):
 
 
 @pytest.fixture
-def planner(tables_repo, catalog, resolve_applicable_policy, metrics_store):
-    """Provide the plan table maintenance service on the fakes."""
-    return plan_service_on_fakes(tables_repo, catalog, resolve_applicable_policy, metrics_store)
+def reconciliations():
+    """Provide an empty reconciliations repo."""
+    return InMemoryTableReconciliationsRepo()
+
+
+@pytest.fixture
+def planner(tables_repo, catalog, resolve_applicable_policy, metrics_store, reconciliations):
+    """Provide the reconcile table service on the fakes."""
+    return reconcile_service_on_fakes(
+        tables_repo, catalog, resolve_applicable_policy, metrics_store, reconciliations_repo=reconciliations
+    )
 
 
 def _use_policy(policies, now, content):
@@ -193,11 +198,17 @@ def _use_policy(policies, now, content):
     )
 
 
-def _plan(planner, now, manual=None, uuid="u-1", manual_priority=None):
+def _plan(planner, now, manual=None, uuid="u-1", manual_priority=None, reconciliation_id=None):
+    """Reconcile the table once, under a new reconciliation id unless one is given."""
     operations = None if manual is None else tuple(manual)
     return planner.execute(
-        PlanTableMaintenanceUseCaseInput(
-            table_uuid=uuid, now=now, manual_operations=operations, manual_priority=manual_priority
+        ReconcileTableUseCaseInput(
+            reconciliation_id=next(_IDS) if reconciliation_id is None else reconciliation_id,
+            table_uuid=uuid,
+            now=now,
+            wake_reasons={"manual_run" if manual is not None else "schedule": 1},
+            manual_operations=operations,
+            manual_priority=manual_priority,
         )
     )
 
@@ -311,7 +322,7 @@ def test_two_specs_give_two_selections(planner, tables_repo, catalog, now):
 
 def test_the_plan_takes_at_most_the_cap(tables_repo, catalog, resolve_applicable_policy, now):
     """A capped job takes the partitions with the most reducible files."""
-    planner = plan_service_on_fakes(
+    planner = reconcile_service_on_fakes(
         tables_repo,
         catalog,
         resolve_applicable_policy,
@@ -364,7 +375,7 @@ def test_a_manual_compaction_selects_no_partitions(planner, tables_repo, catalog
     assert _selected(_plan(planner, now, ["rewrite_data_files"]).operations[0]) == []
 
 
-def test_every_partition_written_now_plans_no_compaction(planner, tables_repo, catalog, now):
+def test_every_partition_written_now_plans_no_compaction(planner, tables_repo, catalog, now, reconciliations):
     """When every partition over the target was written within the quiet period, no compaction is planned."""
     _table(tables_repo, now)
     _observe(
@@ -375,7 +386,7 @@ def test_every_partition_written_now_plans_no_compaction(planner, tables_repo, c
     )
     plan = _plan(planner, now)
     assert "rewrite_data_files" not in [o.operation for o in plan.operations]
-    check = _checks(plan)["rewrite_data_files"]
+    check = _checks(reconciliations)["rewrite_data_files"]
     assert (check.reason, check.next_eligible_at) == ("waiting_for_writes", now + timedelta(seconds=110))
 
 
@@ -512,7 +523,7 @@ def test_a_skipped_plan_leaves_them(planner, tables_repo, catalog, skip, now):
 
 def test_the_plan_uses_the_injected_selection(tables_repo, catalog, resolve_applicable_policy, now):
     """The plan assesses with the partition selection it was given."""
-    free = plan_service_on_fakes(
+    free = reconcile_service_on_fakes(
         tables_repo,
         catalog,
         resolve_applicable_policy,
@@ -538,17 +549,16 @@ def test_compaction_starts_at_the_remembered_size(planner, tables_repo, catalog,
 
 
 def test_plan_output_has_no_candidate_fields():
-    """A plan names no compaction candidates, no narrowed filter sets and no early next check."""
-    assert {"candidate_partitions", "filter_sets"}.isdisjoint(PlanTableMaintenanceUseCaseOutput.Operation.model_fields)
-    assert {"candidate_partitions", "filter_sets", "next_check_at"}.isdisjoint(
-        PlanTableMaintenanceUseCaseOutput.model_fields
-    )
-    assert not hasattr(PlanTableMaintenanceUseCaseOutput, "CandidatePartition")
+    """A plan names no compaction candidates, no narrowed filter sets, no early next check and no checks."""
+    assert {"candidate_partitions", "filter_sets"}.isdisjoint(ReconcileTableUseCaseOutput.Operation.model_fields)
+    assert {"candidate_partitions", "filter_sets", "next_check_at"}.isdisjoint(ReconcileTableUseCaseOutput.model_fields)
+    assert "checks" not in ReconcileTableUseCaseOutput.model_fields
+    assert not hasattr(ReconcileTableUseCaseOutput, "CandidatePartition")
 
 
 def test_plan_input_has_no_run_id():
     """A plan is not asked for the run it starts: it claims nothing for it."""
-    assert "run_id" not in PlanTableMaintenanceUseCaseInput.model_fields
+    assert "run_id" not in ReconcileTableUseCaseInput.model_fields
 
 
 def test_plan_orders_operations_and_builds_their_content(planner, tables_repo, catalog, now):
@@ -630,11 +640,15 @@ def test_plan_uses_the_injected_cooldowns(tables_repo, catalog, resolve_applicab
     table = _table(tables_repo, now)
     table.record_operation_result(OPS.REWRITE_DATA_FILES, True, now, size=ComputeSize.S)
     _observe(catalog, now)
-    held = PlanTableMaintenanceService(tables_repo, catalog, resolve_applicable_policy, metrics_store=metrics_store)
-    free = PlanTableMaintenanceService(
+    reconciliations = InMemoryTableReconciliationsRepo()
+    held = ReconcileTableService(
+        tables_repo, catalog, resolve_applicable_policy, reconciliations, metrics_store=metrics_store
+    )
+    free = ReconcileTableService(
         tables_repo,
         catalog,
         resolve_applicable_policy,
+        reconciliations,
         metrics_store=metrics_store,
         cooldowns=OperationCooldowns.platform_default().with_changes(rewrite_data_files=timedelta(0)),
     )
@@ -778,19 +792,31 @@ def test_a_skipped_plan_carries_the_debounce(planner, tables_repo, policies, now
 # --- checks and dry run ---
 
 
-def _checks(plan):
-    return {c.operation: c for c in plan.checks}
+def _latest(reconciliations, uuid="u-1"):
+    """Return the reconciliation of the table saved last."""
+    return reconciliations.latest_for(TableId(uuid))
 
 
-def test_scheduled_plan_reports_a_check_per_operation(planner, tables_repo, catalog, policies, now):
+def _checks(reconciliations, uuid="u-1"):
+    """Return the assessments of the reconciliation saved last, by operation."""
+    return {a.operation.value: a for a in _latest(reconciliations, uuid).assessments}
+
+
+def _assessed(planner, reconciliations, now, manual=None):
+    """Reconcile the table and return the assessments of the reconciliation it saved, by operation."""
+    _plan(planner, now, manual)
+    return _checks(reconciliations)
+
+
+def test_scheduled_plan_reports_a_check_per_operation(planner, tables_repo, catalog, policies, now, reconciliations):
     """A scheduled plan reports one check per operation with its reason and measurements."""
     _use_policy(policies, now, policy_with_operation(DEFAULT, OPS.REWRITE_MANIFESTS, None))
     table = _table(tables_repo, now)
     table.record_operation_result(OPS.EXPIRE_SNAPSHOTS, True, now - timedelta(minutes=1), size=ComputeSize.S)
     _observe(catalog, now)
     plan = _plan(planner, now)
-    checks = _checks(plan)
-    assert [c.operation for c in plan.checks] == [o.value for o in OPS.ordered()]
+    checks = _checks(reconciliations)
+    assert [c.operation for c in _latest(reconciliations).assessments] == [o.value for o in OPS.ordered()]
     assert checks["rewrite_data_files"].reason == "drifted"
     assert checks["rewrite_manifests"].reason == "not_in_policy"
     assert checks["expire_snapshots"].reason == "in_run_cooldown"
@@ -800,19 +826,21 @@ def test_scheduled_plan_reports_a_check_per_operation(planner, tables_repo, cata
     assert (first.key, first.unit, first.comparison, first.met) == ("reducible_files", "count", ">", True)
     assert isinstance(first.observed, int)
     due = {"drifted", "run_cooldown_elapsed"}
-    assert [o.operation for o in plan.operations] == [c.operation for c in plan.checks if c.reason in due]
+    assert [o.operation for o in plan.operations] == [
+        c.operation for c in _latest(reconciliations).assessments if c.reason in due
+    ]
     assert plan.dry_run is False
     assert plan.table_found is True
 
 
-def test_dry_run_plans_no_operations_but_reports_due(planner, tables_repo, catalog, policies, now):
+def test_dry_run_plans_no_operations_but_reports_due(planner, tables_repo, catalog, policies, now, reconciliations):
     """In dry run a scheduled plan has no operations while its checks still say due."""
     _use_policy(policies, now, DEFAULT.with_changes(dry_run=True))
     _table(tables_repo, now)
     _observe(catalog, now)
     plan = _plan(planner, now)
     assert (plan.status, plan.operations, plan.dry_run) == ("planned", (), True)
-    assert _checks(plan)["rewrite_data_files"].reason == "drifted"
+    assert _checks(reconciliations)["rewrite_data_files"].reason == "drifted"
 
 
 def test_manual_plan_runs_in_dry_run(planner, tables_repo, catalog, policies, now):
@@ -825,67 +853,72 @@ def test_manual_plan_runs_in_dry_run(planner, tables_repo, catalog, policies, no
     assert plan.dry_run is True
 
 
-def test_manual_plan_marks_unrequested_not_requested(planner, tables_repo, catalog, now):
+def test_manual_plan_marks_unrequested_not_requested(planner, tables_repo, catalog, now, reconciliations):
     """A manual plan marks the requested operations manually requested and the rest not requested."""
     _table(tables_repo, now)
     _observe(catalog, now)
-    plan = _plan(planner, now, ["rewrite_manifests"])
-    reasons = {c.operation: c.reason for c in plan.checks}
+    _plan(planner, now, ["rewrite_manifests"])
+    reasons = {c.operation: c.reason for c in _latest(reconciliations).assessments}
     assert reasons == {
         "rewrite_data_files": "not_requested",
         "rewrite_manifests": "manually_requested",
         "expire_snapshots": "not_requested",
         "remove_orphan_files": "not_requested",
     }
-    assert all(c.measurements == () and c.next_eligible_at is None for c in plan.checks)
+    assert all(c.measurements == () and c.next_eligible_at is None for c in _latest(reconciliations).assessments)
 
 
-def test_a_check_carries_the_evidence_of_its_reason(planner, tables_repo, catalog, now):
+def test_a_check_carries_the_evidence_of_its_reason(planner, tables_repo, catalog, now, reconciliations):
     """A check carries the operation's last run and failed runs in a row, and no mark or write it does not have."""
     table = _table(tables_repo, now)
     last = now - timedelta(minutes=1)
     table.record_operation_result(OPS.EXPIRE_SNAPSHOTS, False, last)
     _observe(catalog, now)
-    check = _checks(_plan(planner, now))["expire_snapshots"]
+    check = _assessed(planner, reconciliations, now)["expire_snapshots"]
     assert (check.reason, check.last_run_at, check.consecutive_failures) == ("in_failure_backoff", last, 1)
     assert (check.intervention_reason, check.last_written_at) == (None, None)
 
 
-def test_a_needs_manual_intervention_check_carries_the_marks_reason(planner, tables_repo, catalog, now):
+def test_a_needs_manual_intervention_check_carries_the_marks_reason(
+    planner, tables_repo, catalog, now, reconciliations
+):
     """The check of an operation needing manual intervention carries the reason of its mark."""
     table = _table(tables_repo, now)
     _observe(catalog, now)
     _mark_under_current_policy(planner, table, tables_repo, now)
-    check = _checks(_plan(planner, now))["rewrite_data_files"]
+    check = _assessed(planner, reconciliations, now)["rewrite_data_files"]
     assert (check.reason, check.intervention_reason) == ("needs_manual_intervention", "out of memory at size L")
 
 
-def test_a_waiting_check_carries_the_latest_write(planner, tables_repo, catalog, now):
+def test_a_waiting_check_carries_the_latest_write(planner, tables_repo, catalog, now, reconciliations):
     """The check of a compaction waiting for writes carries the latest write among the waiting partitions."""
     _table(tables_repo, now)
     written = now - timedelta(seconds=10)
     _observe(catalog, now, specs=[_spec(0, _field("region"))], partitions=[_partition(0, ["eu"], written=written)])
-    check = _checks(_plan(planner, now))["rewrite_data_files"]
+    check = _assessed(planner, reconciliations, now)["rewrite_data_files"]
     assert (check.reason, check.last_written_at) == ("waiting_for_writes", written)
 
 
-def test_missing_table_is_not_found_in_maintenance(planner, now):
-    """A table missing from maintenance is skipped as dropped and flagged not found."""
+def test_missing_table_is_not_found_in_maintenance(planner, now, reconciliations):
+    """A table missing from maintenance is skipped as dropped, flagged not found and not recorded."""
     plan = _plan(planner, now, uuid="missing")
-    assert (plan.status, plan.reason, plan.table_found, plan.checks, plan.dry_run) == (
+    assert (plan.status, plan.reason, plan.table_found, plan.recorded, plan.dry_run) == (
         "skip",
         "dropped",
         False,
-        (),
+        False,
         False,
     )
+    assert reconciliations.list_all() == []
 
 
-def test_unmanaged_table_skips_with_table_found(planner, tables_repo, now):
+def test_unmanaged_table_skips_with_table_found(planner, tables_repo, now, reconciliations):
     """An unmanaged table is skipped but the table is found."""
     _table(tables_repo, now).unmanage(UNMANAGED.decided_by, now)
     plan = _plan(planner, now)
-    assert (plan.status, plan.reason, plan.table_found, plan.checks) == ("skip", "unmanaged", True, ())
+    assert (plan.status, plan.reason, plan.table_found, plan.recorded) == ("skip", "unmanaged", True, True)
+    saved = _latest(reconciliations)
+    assert (saved.outcome, saved.skip_reason, saved.assessments) == (ReconciliationOutcome.SKIPPED, "unmanaged", ())
 
 
 def _saved_metrics(metrics_store):
@@ -963,10 +996,21 @@ def _database_down(_metrics):
 
 @pytest.mark.parametrize("failure", ["save", "measure"])
 def test_a_metrics_failure_leaves_the_plan_alone(
-    failure, tables_repo, catalog, resolve_applicable_policy, policies, metrics_store, monkeypatch, caplog, now
+    failure,
+    tables_repo,
+    catalog,
+    resolve_applicable_policy,
+    policies,
+    metrics_store,
+    monkeypatch,
+    caplog,
+    now,
+    reconciliations,
 ):
     """A metrics store that fails or an observation that cannot be measured costs only a warning, not the plan."""
-    planner = plan_service_on_fakes(tables_repo, catalog, resolve_applicable_policy, metrics_store)
+    planner = reconcile_service_on_fakes(
+        tables_repo, catalog, resolve_applicable_policy, metrics_store, reconciliations_repo=reconciliations
+    )
     table = _table(tables_repo, now)
     if failure == "save":
         _observe(catalog, now)
@@ -980,7 +1024,7 @@ def test_a_metrics_failure_leaves_the_plan_alone(
     with caplog.at_level("WARNING"):
         plan = _plan(planner, now)
     assert plan.status == "planned"
-    assert _checks(plan)["rewrite_data_files"].reason == "drifted"
+    assert _checks(reconciliations)["rewrite_data_files"].reason == "drifted"
     assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is None
     assert _saved_metrics(metrics_store) is None
     assert any("u-1" in record.getMessage() for record in caplog.records if record.levelname == "WARNING")
@@ -1070,58 +1114,36 @@ def test_a_metrics_delete_failure_leaves_the_skip_alone(
     assert any("u-1" in record.getMessage() for record in caplog.records if record.levelname == "WARNING")
 
 
-def _record(plan, now, **overrides):
-    repo = InMemoryTableReconciliationsRepo()
-    fields = {
-        "reconciliation_id": REC_1,
-        "table_uuid": "u-1",
-        "reconciled_at": now,
-        "wake_reasons": {"schedule": 1},
-        "dry_run": True,
-        "status": plan.status,
-        "skip_reason": plan.reason,
-        "checks": tuple(check.model_dump() for check in plan.checks),
-        "run_ids": {},
-        "run_start_failed": False,
-        "policy_id": plan.policy_id,
-        "policy_name": plan.policy_name,
-        "policy_version": plan.policy_version,
-        "policy_target": plan.policy_target,
-    }
-    fields.update(overrides)
-    RecordTableReconciliationService(repo).execute(RecordTableReconciliationUseCaseInput(**fields))
-    return repo.list_all()[0]
-
-
-def test_scheduled_plan_checks_can_be_recorded(planner, tables_repo, catalog, policies, now):
-    """The checks of a scheduled plan (due, off, cooling down, not needed) are accepted by the record service."""
+def test_a_scheduled_pass_saves_its_assessments(planner, tables_repo, catalog, policies, now, reconciliations):
+    """A scheduled pass saves an assessment per operation (due, not in policy, in cooldown), its start pending."""
     _use_policy(policies, now, policy_with_operation(DEFAULT, OPS.REWRITE_MANIFESTS, None))
     table = _table(tables_repo, now)
     table.record_operation_result(OPS.EXPIRE_SNAPSHOTS, True, now - timedelta(minutes=1), size=ComputeSize.S)
     _observe(catalog, now)
-    plan = _plan(planner, now)
-    record = _record(plan, now)
+    assert _plan(planner, now).recorded is True
+    record = _latest(reconciliations)
     results = {a.operation.value: a.reason.value for a in record.assessments}
     assert results["rewrite_manifests"] == "not_in_policy"
     assert results["expire_snapshots"] == "in_run_cooldown"
     assert results["rewrite_data_files"] == "drifted"
-    assert record.plan_start.value == "nothing_to_start"
+    assert record.plan_start is PlanStart.PENDING
 
 
-def test_manual_plan_checks_can_be_recorded(planner, tables_repo, catalog, now):
-    """The checks of a manual plan (due and not checked) are accepted by the record service."""
+def test_a_manual_pass_saves_its_assessments(planner, tables_repo, catalog, now, reconciliations):
+    """A manual pass saves the requested operation manually requested and the others not requested."""
     _table(tables_repo, now)
     _observe(catalog, now)
-    plan = _plan(planner, now, ["rewrite_data_files"])
-    record = _record(plan, now, run_ids={"rewrite_data_files": "mr-00000000000000000000000001"})
+    _plan(planner, now, ["rewrite_data_files"])
+    record = _latest(reconciliations)
     results = {a.operation.value: a.reason.value for a in record.assessments}
     assert results["rewrite_data_files"] == "manually_requested"
     assert results["expire_snapshots"] == "not_requested"
-    assert record.plan_start.value == "started"
+    assert record.plan_start is PlanStart.PENDING
+    assert {reason.value: n for reason, n in record.wake_reasons.items()} == {"manual_run": 1}
 
 
-def test_a_waiting_check_can_be_recorded(planner, tables_repo, catalog, now):
-    """The waiting for writes check of a plan is accepted by the record service."""
+def test_a_waiting_assessment_is_saved(planner, tables_repo, catalog, now, reconciliations):
+    """A compaction waiting for writes is saved so, with when it may run and the latest write."""
     _table(tables_repo, now)
     _observe(
         catalog,
@@ -1129,10 +1151,9 @@ def test_a_waiting_check_can_be_recorded(planner, tables_repo, catalog, now):
         specs=[_spec(0, _field("region"))],
         partitions=[_partition(0, ["eu"], written=now - timedelta(seconds=10))],
     )
-    plan = _plan(planner, now)
-    record = _record(plan, now)
-    results = {a.operation.value: a.reason.value for a in record.assessments}
-    assert results["rewrite_data_files"] == "waiting_for_writes"
+    _plan(planner, now)
+    compaction = _checks(reconciliations)["rewrite_data_files"]
+    assert (compaction.reason, compaction.last_written_at) == ("waiting_for_writes", now - timedelta(seconds=10))
 
 
 # --- needs attention and start size ---
@@ -1154,29 +1175,31 @@ def _mark_under_current_policy(planner, table, tables_repo, now, op=OPS.REWRITE_
     tables_repo.update(table)
 
 
-def test_plan_reports_needs_attention_in_its_checks(planner, tables_repo, catalog, now):
+def test_plan_reports_needs_attention_in_its_checks(planner, tables_repo, catalog, now, reconciliations):
     """An operation that needs attention under the applicable policy is reported and not planned."""
     table = _table(tables_repo, now)
     _observe(catalog, now)
     _mark_under_current_policy(planner, table, tables_repo, now)
     plan = _plan(planner, now)
-    assert _checks(plan)["rewrite_data_files"].reason == "needs_manual_intervention"
+    assert _checks(reconciliations)["rewrite_data_files"].reason == "needs_manual_intervention"
     assert "rewrite_data_files" not in [o.operation for o in plan.operations]
     assert "expire_snapshots" in [o.operation for o in plan.operations]
 
 
-def test_plan_after_a_policy_change_plans_the_marked_operation(planner, tables_repo, catalog, policies, now):
+def test_plan_after_a_policy_change_plans_the_marked_operation(
+    planner, tables_repo, catalog, policies, now, reconciliations
+):
     """Once another policy version applies, the plan lifts the mark for good and plans the operation again."""
     table = _table(tables_repo, now)
     _observe(catalog, now)
     _mark_under_current_policy(planner, table, tables_repo, now)
     _use_policy(policies, now, DEFAULT)
-    assert _checks(_plan(planner, now))["rewrite_data_files"].reason == "drifted"
+    assert _assessed(planner, reconciliations, now)["rewrite_data_files"].reason == "drifted"
     assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is None
 
 
 def test_a_mark_set_under_an_attached_policy_is_kept_by_its_id_version_and_typed_target(
-    planner, tables_repo, catalog, policies, catalogs_repo, namespaces_repo, now
+    planner, tables_repo, catalog, policies, catalogs_repo, namespaces_repo, now, reconciliations
 ):
     """An attached policy is referred to by its id, version and the target it is attached to, typed."""
     table = _table(tables_repo, now)
@@ -1211,11 +1234,13 @@ def test_a_mark_set_under_an_attached_policy_is_kept_by_its_id_version_and_typed
         now,
     )
     tables_repo.update(table)
-    assert _checks(_plan(planner, now))["rewrite_data_files"].reason == "needs_manual_intervention"
+    assert _assessed(planner, reconciliations, now)["rewrite_data_files"].reason == "needs_manual_intervention"
     assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is not None
 
 
-def test_a_mark_set_under_the_platform_default_is_kept_without_a_target(planner, tables_repo, catalog, now):
+def test_a_mark_set_under_the_platform_default_is_kept_without_a_target(
+    planner, tables_repo, catalog, now, reconciliations
+):
     """The platform default, attached to nothing, is referred to without a target."""
     table = _table(tables_repo, now)
     _observe(catalog, now)
@@ -1231,7 +1256,7 @@ def test_a_mark_set_under_the_platform_default_is_kept_without_a_target(planner,
         now,
     )
     tables_repo.update(table)
-    assert _checks(_plan(planner, now))["rewrite_data_files"].reason == "needs_manual_intervention"
+    assert _assessed(planner, reconciliations, now)["rewrite_data_files"].reason == "needs_manual_intervention"
     assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is not None
 
 
@@ -1245,8 +1270,14 @@ def test_a_plan_under_the_marking_policy_saves_nothing(planner, tables_repo, cat
     assert log == []
 
 
-def test_lifting_a_mark_keeps_a_change_made_while_the_catalog_was_read(planner, tables_repo, catalog, policies, now):
-    """A rename and unmanage that land while the plan reads the catalog survive the save that lifts a mark."""
+def test_a_concurrent_change_while_lifting_raises_concurrent_update_error(
+    planner, tables_repo, catalog, policies, now, reconciliations
+):
+    """A change that lands while the catalog is read refuses the save that lifts a mark; the error propagates.
+
+    The table is not read again: the activity retries the whole reconcile, which reads it afresh. The
+    change stands, the mark stays and no reconciliation is saved.
+    """
     table = _table(tables_repo, now)
     _observe(catalog, now)
     _mark_under_current_policy(planner, table, tables_repo, now)
@@ -1264,15 +1295,18 @@ def test_lifting_a_mark_keeps_a_change_made_while_the_catalog_was_read(planner, 
         return observe(ref)
 
     catalog.observe_table = observe_while_the_table_changes
-    _plan(planner, now)
+    saved_before = len(reconciliations.list_all())
+    with pytest.raises(ConcurrentUpdateError):
+        _plan(planner, now)
     stored = stored_get(TableId("u-1"))
     assert stored.name == renamed
     assert not stored.is_managed
-    assert stored.operation_state(OPS.REWRITE_DATA_FILES).attention is None
+    assert stored.operation_state(OPS.REWRITE_DATA_FILES).attention is not None
+    assert len(reconciliations.list_all()) == saved_before
 
 
 def test_a_table_dropped_while_the_catalog_was_read_stays_dropped(planner, tables_repo, catalog, policies, now):
-    """A drop that lands while the plan reads the catalog is not undone by lifting a mark."""
+    """A drop that lands while the catalog is read refuses the save that lifts a mark, and is not undone."""
     table = _table(tables_repo, now)
     _observe(catalog, now)
     _mark_under_current_policy(planner, table, tables_repo, now)
@@ -1288,12 +1322,13 @@ def test_a_table_dropped_while_the_catalog_was_read_stays_dropped(planner, table
         return observe(ref)
 
     catalog.observe_table = observe_while_the_table_is_dropped
-    _plan(planner, now)
+    with pytest.raises(ConcurrentUpdateError):
+        _plan(planner, now)
     assert stored_get(TableId("u-1")).status == TableStatus.DROPPED
 
 
 def test_detaching_the_new_policy_does_not_bring_the_block_back(
-    planner, tables_repo, catalog, policies, catalogs_repo, namespaces_repo, now
+    planner, tables_repo, catalog, policies, catalogs_repo, namespaces_repo, now, reconciliations
 ):
     """A mark lifted because another policy applied stays lifted when the earlier policy applies again."""
     table = _table(tables_repo, now)
@@ -1313,7 +1348,7 @@ def test_detaching_the_new_policy_does_not_bring_the_block_back(
     ).execute(
         AttachTableMaintenancePolicyUseCaseInput(target_type="namespace", path=("iceberg", "sales"), policy_name="gold")
     )
-    assert _checks(_plan(planner, now))["rewrite_data_files"].reason == "drifted"
+    assert _assessed(planner, reconciliations, now)["rewrite_data_files"].reason == "drifted"
     DetachTableMaintenancePolicyService(
         policies, catalogs_repo, namespaces_repo, tables_repo, RecordingSendTableChangeGateway(), clock=lambda: now
     ).execute(
@@ -1321,7 +1356,7 @@ def test_detaching_the_new_policy_does_not_bring_the_block_back(
     )
     plan = _plan(planner, now)
     assert plan.policy_id == DEFAULT_POLICY_ID.value
-    assert _checks(plan)["rewrite_data_files"].reason == "drifted"
+    assert _checks(reconciliations)["rewrite_data_files"].reason == "drifted"
 
 
 def test_plan_starts_each_operation_at_its_remembered_size(planner, tables_repo, catalog, now):
@@ -1343,11 +1378,145 @@ def test_manual_plan_starts_at_the_remembered_size(planner, tables_repo, catalog
     assert [(o.operation, o.start_size) for o in plan.operations] == [("rewrite_data_files", "L")]
 
 
-def test_reconciliation_records_needs_attention(planner, tables_repo, catalog, now):
+def test_reconciliation_records_needs_attention(planner, tables_repo, catalog, now, reconciliations):
     """The needs-attention check of a plan is recorded as needing manual intervention."""
     table = _table(tables_repo, now)
     _observe(catalog, now)
     _mark_under_current_policy(planner, table, tables_repo, now)
-    record = _record(_plan(planner, now), now)
-    results = {a.operation.value: a.reason.value for a in record.assessments}
-    assert results["rewrite_data_files"] == "needs_manual_intervention"
+    assert _assessed(planner, reconciliations, now)["rewrite_data_files"].reason == "needs_manual_intervention"
+
+
+# --- the saved reconciliation ---
+
+
+def test_reconcile_saves_the_reconciliation_it_decided(planner, tables_repo, catalog, now, reconciliations):
+    """A pass saves its reconciliation under the given id, with its wake reasons, policy and pending start."""
+    _table(tables_repo, now)
+    _observe(catalog, now)
+    output = planner.execute(
+        ReconcileTableUseCaseInput(
+            reconciliation_id="rc-00000000000000000000000abc",
+            table_uuid="u-1",
+            now=now,
+            wake_reasons={"catalog_commit": 3, "schedule": 1},
+        )
+    )
+    (saved,) = reconciliations.list_all()
+    assert (saved.id.value, saved.table_uuid, saved.reconciled_at) == (
+        "rc-00000000000000000000000abc",
+        TableId("u-1"),
+        now,
+    )
+    assert {reason.value: n for reason, n in saved.wake_reasons.items()} == {"catalog_commit": 3, "schedule": 1}
+    assert (saved.policy_id.value, saved.policy_name.value, saved.policy_version) == (
+        DEFAULT_POLICY_ID.value,
+        "default",
+        1,
+    )
+    assert saved.plan_start is PlanStart.PENDING
+    assert [op.value for op in saved.plan_operations()] == [o.operation for o in output.operations]
+    assert output.recorded is True
+
+
+def test_a_retry_with_the_same_id_replaces_the_pending_reconciliation(
+    planner, tables_repo, catalog, now, reconciliations
+):
+    """A reconcile retried after it saved its reconciliation replaces it while its start is pending."""
+    _table(tables_repo, now)
+    _observe(catalog, now)
+    _plan(planner, now, reconciliation_id="rc-00000000000000000000000abc")
+    later = now + timedelta(seconds=30)
+    retried = _plan(planner, later, reconciliation_id="rc-00000000000000000000000abc")
+    (saved,) = reconciliations.list_all()
+    assert (retried.recorded, saved.reconciled_at, saved.plan_start) == (True, later, PlanStart.PENDING)
+
+
+def test_an_unknown_table_is_not_recorded(planner, now, reconciliations):
+    """A table maintenance does not know is never recorded."""
+    assert _plan(planner, now, uuid="missing").recorded is False
+    assert reconciliations.list_all() == []
+
+
+def test_an_unknown_wake_reason_is_refused(planner, tables_repo, catalog, now, reconciliations):
+    """A wake reason the reconciliation does not know is refused, and nothing is saved."""
+    _table(tables_repo, now)
+    _observe(catalog, now)
+    with pytest.raises(ValidationError):
+        planner.execute(
+            ReconcileTableUseCaseInput(
+                reconciliation_id=next(_IDS), table_uuid="u-1", now=now, wake_reasons={"bogus": 1}
+            )
+        )
+    assert reconciliations.list_all() == []
+
+
+def test_an_empty_manual_request_is_refused(planner, tables_repo, catalog, now, reconciliations):
+    """A manual run that requests no operation is refused before anything is read or saved."""
+    _table(tables_repo, now)
+    _observe(catalog, now)
+    with pytest.raises(ValidationError, match="must not be empty"):
+        _plan(planner, now, [])
+    assert reconciliations.list_all() == []
+
+
+def test_a_pass_that_lifts_no_mark_does_not_move_the_tables_version(planner, tables_repo, catalog, now):
+    """A pass that moves the last commit and the drifted partitions but lifts no mark leaves the version as it was."""
+    _table(tables_repo, now)
+    _three_regions(catalog, now)
+    _plan(planner, now)
+    stored = tables_repo.get(TableId("u-1"))
+    assert (stored.version, stored.last_committed_at is not None, len(stored.over_target_partitions)) == (1, True, 3)
+
+
+def test_a_pass_that_lifts_a_mark_saves_the_table_with_its_version(planner, tables_repo, catalog, policies, now):
+    """A pass that lifts a mark set under another policy saves the table once, moving its version on."""
+    table = _table(tables_repo, now)
+    _observe(catalog, now)
+    _mark_under_current_policy(planner, table, tables_repo, now)
+    _use_policy(policies, now, DEFAULT)
+    before = tables_repo.get(TableId("u-1")).version
+    _plan(planner, now)
+    stored = tables_repo.get(TableId("u-1"))
+    assert (stored.version, stored.operation_state(OPS.REWRITE_DATA_FILES).attention) == (before + 1, None)
+
+
+def test_reconcile_still_writes_the_last_commit_narrowly(planner, tables_repo, catalog, now):
+    """The newest commit the pass observed is written alone, without moving the table's version."""
+    _table(tables_repo, now)
+    _observe(catalog, now)
+    _plan(planner, now)
+    newest = now - timedelta(days=10, minutes=1)
+    assert tables_repo.commit_writes == [("u-1", newest)]
+    assert (tables_repo.get(TableId("u-1")).last_committed_at, tables_repo.get(TableId("u-1")).version) == (newest, 1)
+
+
+def test_each_save_purges_the_tables_expired_reconciliations(planner, tables_repo, catalog, now, reconciliations):
+    """A save deletes this table's reconciliations older than thirty days, and leaves other tables' alone."""
+    saved_reconciliation(
+        reconciliations,
+        reconciliation_id="rc-00000000000000000000000ex1",
+        table_uuid="u-1",
+        reconciled_at=now - timedelta(days=31),
+        run_ids={},
+    )
+    saved_reconciliation(
+        reconciliations,
+        reconciliation_id="rc-00000000000000000000000ke2",
+        table_uuid="u-1",
+        reconciled_at=now - timedelta(days=29),
+        run_ids={},
+    )
+    saved_reconciliation(
+        reconciliations,
+        reconciliation_id="rc-00000000000000000000000tt3",
+        table_uuid="u-2",
+        reconciled_at=now - timedelta(days=40),
+        run_ids={},
+    )
+    _table(tables_repo, now)
+    _observe(catalog, now)
+    _plan(planner, now)
+    remaining = {r.id.value for r in reconciliations.list_all()}
+    assert "rc-00000000000000000000000ex1" not in remaining
+    assert {"rc-00000000000000000000000ke2", "rc-00000000000000000000000tt3"} <= remaining
+    assert len(remaining) == 3

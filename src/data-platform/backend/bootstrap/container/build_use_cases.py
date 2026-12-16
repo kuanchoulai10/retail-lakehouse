@@ -19,7 +19,6 @@ from context.table_maintenance.application.service.table import (
     ListTableCommitsService,
     ListTableMetricsService,
     ListTablesService,
-    PlanTableMaintenanceService,
     ProcessTableHintService,
     SetTablePriorityService,
     SyncDiscoveredTablesService,
@@ -70,7 +69,8 @@ from context.table_maintenance.application.service.table_reconciliation import (
     GetTableReconciliationService,
     IssueTableReconciliationIdService,
     ListTableReconciliationsService,
-    RecordTableReconciliationService,
+    ReconcileTableService,
+    RecordReconciliationStartService,
 )
 
 if TYPE_CHECKING:
@@ -209,10 +209,11 @@ def build_use_cases(
         get_maintenance_job_processes=GetMaintenanceJobProcessesService(runs, gateways.read_maintenance_job_processes),
         record_maintenance_attempt_running=RecordMaintenanceAttemptRunningService(runs),
         raise_table_maintenance_run_priority=RaiseTableMaintenanceRunPriorityService(runs, tables),
-        plan_table_maintenance=PlanTableMaintenanceService(
+        reconcile_table=ReconcileTableService(
             tables,
             catalog,
             resolve_applicable_policy,
+            reconciliations,
             metrics_store=repos.table_metrics,
             cooldowns=cooldowns,
             partition_selection=partition_selection,
@@ -220,7 +221,7 @@ def build_use_cases(
         get_platform_settings=GetPlatformSettingsService(platform_settings),
         get_table_reconciliation=GetTableReconciliationService(reconciliations, policies),
         list_table_reconciliations=ListTableReconciliationsService(reconciliations, policies),
-        record_table_reconciliation=RecordTableReconciliationService(reconciliations),
+        record_reconciliation_start=RecordReconciliationStartService(reconciliations),
         skip_table_maintenance_run=SkipTableMaintenanceRunService(runs),
         cancel_table_maintenance_run=CancelTableMaintenanceRunService(runs),
         issue_table_maintenance_run_ids=IssueTableMaintenanceRunIdsService(),

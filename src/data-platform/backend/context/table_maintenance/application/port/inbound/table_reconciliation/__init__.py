@@ -17,14 +17,15 @@ from context.table_maintenance.application.port.inbound.table_reconciliation.lis
     ListTableReconciliationsUseCaseInput,
     ListTableReconciliationsUseCaseOutput,
 )
-from context.table_maintenance.application.port.inbound.table_reconciliation.record_table_reconciliation.input import (  # noqa: E501
-    RecordTableReconciliationUseCaseInput,
+from context.table_maintenance.application.port.inbound.table_reconciliation.reconcile_table import (
+    ReconcileTableUseCase,
+    ReconcileTableUseCaseInput,
+    ReconcileTableUseCaseOutput,
 )
-from context.table_maintenance.application.port.inbound.table_reconciliation.record_table_reconciliation.output import (  # noqa: E501
-    RecordTableReconciliationUseCaseOutput,
-)
-from context.table_maintenance.application.port.inbound.table_reconciliation.record_table_reconciliation.use_case import (  # noqa: E501
-    RecordTableReconciliationUseCase,
+from context.table_maintenance.application.port.inbound.table_reconciliation.record_reconciliation_start import (
+    RecordReconciliationStartUseCase,
+    RecordReconciliationStartUseCaseInput,
+    RecordReconciliationStartUseCaseOutput,
 )
 
 __all__ = [
@@ -37,7 +38,10 @@ __all__ = [
     "ListTableReconciliationsUseCase",
     "ListTableReconciliationsUseCaseInput",
     "ListTableReconciliationsUseCaseOutput",
-    "RecordTableReconciliationUseCase",
-    "RecordTableReconciliationUseCaseInput",
-    "RecordTableReconciliationUseCaseOutput",
+    "ReconcileTableUseCase",
+    "ReconcileTableUseCaseInput",
+    "ReconcileTableUseCaseOutput",
+    "RecordReconciliationStartUseCase",
+    "RecordReconciliationStartUseCaseInput",
+    "RecordReconciliationStartUseCaseOutput",
 ]

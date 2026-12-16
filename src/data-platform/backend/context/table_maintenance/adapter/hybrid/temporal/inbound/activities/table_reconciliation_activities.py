@@ -17,9 +17,6 @@ from context.table_maintenance.adapter.hybrid.temporal.inbound.activities.activi
 from context.table_maintenance.adapter.hybrid.temporal.inbound.activities.translate_application_errors import (
     translate_application_errors,
 )
-from context.table_maintenance.application.port.inbound.table import (
-    PlanTableMaintenanceUseCaseInput,
-)
 from context.table_maintenance.application.port.inbound.table_maintenance_run import (
     CreateTableMaintenanceRunsUseCaseInput,
     IssueTableMaintenanceRunIdsUseCaseInput,
@@ -27,15 +24,13 @@ from context.table_maintenance.application.port.inbound.table_maintenance_run im
 )
 from context.table_maintenance.application.port.inbound.table_reconciliation import (
     IssueTableReconciliationIdUseCaseInput,
-    RecordTableReconciliationUseCaseInput,
+    ReconcileTableUseCaseInput,
+    RecordReconciliationStartUseCaseInput,
 )
 
 if TYPE_CHECKING:
     from temporalio.client import Client
 
-    from context.table_maintenance.application.port.inbound.table import (
-        PlanTableMaintenanceUseCase,
-    )
     from context.table_maintenance.application.port.inbound.table_maintenance_run import (
         CreateTableMaintenanceRunsUseCase,
         IssueTableMaintenanceRunIdsUseCase,
@@ -43,12 +38,13 @@ if TYPE_CHECKING:
     )
     from context.table_maintenance.application.port.inbound.table_reconciliation import (
         IssueTableReconciliationIdUseCase,
-        RecordTableReconciliationUseCase,
+        ReconcileTableUseCase,
+        RecordReconciliationStartUseCase,
     )
 
 
 class TableReconciliationActivities:
-    """Issue ids, plan and record reconciliations, create (or skip) a plan's runs and look up the run's workflow.
+    """Issue ids, reconcile a table, record its plan start, create (or skip) a plan's runs, look up a workflow.
 
     Each method wraps exactly one use case, except the workflow lookup, which asks
     the Temporal client. Inputs and outputs are primitive dicts; ``now`` travels as
@@ -58,8 +54,8 @@ class TableReconciliationActivities:
     def __init__(
         self,
         *,
-        plan: PlanTableMaintenanceUseCase,
-        record: RecordTableReconciliationUseCase,
+        reconcile: ReconcileTableUseCase,
+        record_start: RecordReconciliationStartUseCase,
         create_runs: CreateTableMaintenanceRunsUseCase,
         skip: SkipTableMaintenanceRunUseCase,
         issue_reconciliation_id: IssueTableReconciliationIdUseCase,
@@ -72,12 +68,12 @@ class TableReconciliationActivities:
         """Bind the use cases and the client.
 
         ``attempt_deadline_seconds``, ``max_attempts`` and ``queue_wait_limit_seconds``
-        are the worker settings every plan carries, so the run it starts bounds each
+        are the worker settings every reconcile output carries, so the run it starts bounds each
         running attempt by the first, gives each operation that many attempts and
         lets each attempt wait in its queue for the last.
         """
-        self._plan = plan
-        self._record = record
+        self._reconcile = reconcile
+        self._record_start = record_start
         self._create_runs = create_runs
         self._skip = skip
         self._issue_reconciliation_id = issue_reconciliation_id
@@ -100,11 +96,14 @@ class TableReconciliationActivities:
             output = self._issue_run_ids.execute(IssueTableMaintenanceRunIdsUseCaseInput.from_primitives(request))
         return activity_payload(output)
 
-    @activity.defn(name=TableReconciliationActivity.PLAN_TABLE_MAINTENANCE)
-    def plan_table_maintenance(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Plan a table's maintenance, with the attempt deadline, attempts and queue wait limit its run uses."""
+    @activity.defn(name=TableReconciliationActivity.RECONCILE_TABLE)
+    def reconcile_table(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Reconcile a table and save the reconciliation; return its plan with the settings its run uses.
+
+        The settings are the attempt deadline, the attempts and the queue wait limit.
+        """
         with translate_application_errors():
-            output = self._plan.execute(PlanTableMaintenanceUseCaseInput.from_primitives(request))
+            output = self._reconcile.execute(ReconcileTableUseCaseInput.from_primitives(request))
         return {
             **activity_payload(output),
             "attempt_deadline_seconds": self._attempt_deadline_seconds,
@@ -112,11 +111,11 @@ class TableReconciliationActivities:
             "queue_wait_limit_seconds": self._queue_wait_limit_seconds,
         }
 
-    @activity.defn(name=TableReconciliationActivity.RECORD_TABLE_RECONCILIATION)
-    def record_table_reconciliation(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Record one reconciliation: why it woke, what the plan found and the run it started."""
+    @activity.defn(name=TableReconciliationActivity.RECORD_RECONCILIATION_START)
+    def record_reconciliation_start(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Record what became of a reconciliation's plan start: started with its runs, start failed or not started."""
         with translate_application_errors():
-            output = self._record.execute(RecordTableReconciliationUseCaseInput.from_primitives(request))
+            output = self._record_start.execute(RecordReconciliationStartUseCaseInput.from_primitives(request))
         return activity_payload(output)
 
     @activity.defn(name=TableReconciliationActivity.CREATE_MAINTENANCE_RUNS)

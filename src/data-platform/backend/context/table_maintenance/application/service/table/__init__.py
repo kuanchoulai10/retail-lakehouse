@@ -23,9 +23,6 @@ from context.table_maintenance.application.service.table.list_table_metrics impo
 from context.table_maintenance.application.service.table.list_tables import (
     ListTablesService,
 )
-from context.table_maintenance.application.service.table.plan_table_maintenance import (
-    PlanTableMaintenanceService,
-)
 from context.table_maintenance.application.service.table.process_table_hint import (
     ProcessTableHintService,
 )
@@ -50,7 +47,6 @@ __all__ = [
     "ListTableCommitsService",
     "ListTableMetricsService",
     "ListTablesService",
-    "PlanTableMaintenanceService",
     "ProcessTableHintService",
     "SetTablePriorityService",
     "SyncDiscoveredTablesService",

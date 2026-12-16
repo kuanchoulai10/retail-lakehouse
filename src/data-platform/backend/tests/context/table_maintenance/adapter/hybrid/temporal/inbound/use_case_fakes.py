@@ -5,9 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from context.table_maintenance.application.port.inbound.table import (
-    PlanTableMaintenanceUseCase,
-    PlanTableMaintenanceUseCaseInput,
-    PlanTableMaintenanceUseCaseOutput,
     SyncDiscoveredTablesUseCase,
     SyncDiscoveredTablesUseCaseInput,
     SyncDiscoveredTablesUseCaseOutput,
@@ -42,36 +39,40 @@ from context.table_maintenance.application.port.inbound.table_maintenance_run im
     SubmitMaintenanceOperationUseCaseOutput,
 )
 from context.table_maintenance.application.port.inbound.table_reconciliation import (
-    RecordTableReconciliationUseCase,
-    RecordTableReconciliationUseCaseInput,
-    RecordTableReconciliationUseCaseOutput,
+    ReconcileTableUseCase,
+    ReconcileTableUseCaseInput,
+    ReconcileTableUseCaseOutput,
+    RecordReconciliationStartUseCase,
+    RecordReconciliationStartUseCaseInput,
+    RecordReconciliationStartUseCaseOutput,
 )
 
 CREATED_AT = datetime(2026, 10, 24, tzinfo=UTC)
 GOLD_POLICY_ID = "mp-00000000000000000000000003"
 
 
-class FakePlan(PlanTableMaintenanceUseCase):
-    """Plan use case fake that records its requests."""
+class FakeReconcile(ReconcileTableUseCase):
+    """Reconcile use case fake that records its requests."""
 
-    def __init__(self, output: PlanTableMaintenanceUseCaseOutput | None = None) -> None:
+    def __init__(self, output: ReconcileTableUseCaseOutput | None = None) -> None:
         """Hold the plan to return, a fixed one by default, and start with no recorded requests."""
-        self.requests: list[PlanTableMaintenanceUseCaseInput] = []
+        self.requests: list[ReconcileTableUseCaseInput] = []
         self._output = output
 
-    def execute(self, request: PlanTableMaintenanceUseCaseInput) -> PlanTableMaintenanceUseCaseOutput:
+    def execute(self, request: ReconcileTableUseCaseInput) -> ReconcileTableUseCaseOutput:
         """Record the request and return the plan it holds."""
         self.requests.append(request)
         if self._output is not None:
             return self._output
-        return PlanTableMaintenanceUseCaseOutput(
+        return ReconcileTableUseCaseOutput(
+            recorded=True,
             status="planned",
             reason=None,
             schedule_interval_seconds=3600,
             catalog_commit_debounce_seconds=300,
             table_name="iceberg.sales.orders",
             operations=(
-                PlanTableMaintenanceUseCaseOutput.Operation(
+                ReconcileTableUseCaseOutput.Operation(
                     operation="rewrite_data_files",
                     content={
                         "operation": "rewrite_data_files",
@@ -165,17 +166,17 @@ class FakeRecordResult(RecordTableMaintenanceOperationResultUseCase):
         return RecordTableMaintenanceOperationResultUseCaseOutput(run_id=request.run_id, status="running")
 
 
-class FakeRecordReconciliation(RecordTableReconciliationUseCase):
-    """Record reconciliation use case fake that records its requests."""
+class FakeRecordStart(RecordReconciliationStartUseCase):
+    """Record reconciliation start use case fake that records its requests."""
 
     def __init__(self) -> None:
         """Start with no recorded requests."""
-        self.requests: list[RecordTableReconciliationUseCaseInput] = []
+        self.requests: list[RecordReconciliationStartUseCaseInput] = []
 
-    def execute(self, request: RecordTableReconciliationUseCaseInput) -> RecordTableReconciliationUseCaseOutput:
+    def execute(self, request: RecordReconciliationStartUseCaseInput) -> RecordReconciliationStartUseCaseOutput:
         """Record the request and report it recorded."""
         self.requests.append(request)
-        return RecordTableReconciliationUseCaseOutput(recorded=True)
+        return RecordReconciliationStartUseCaseOutput(recorded=True)
 
 
 class FakeSync(SyncDiscoveredTablesUseCase):

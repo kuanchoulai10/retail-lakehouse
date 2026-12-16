@@ -13,10 +13,6 @@ from context.table_maintenance.application.port.inbound.table_reconciliation imp
 from context.table_maintenance.application.service.table_reconciliation import (
     GetTableReconciliationService,
     ListTableReconciliationsService,
-    RecordTableReconciliationService,
-)
-from tests.context.table_maintenance.application.service.table_reconciliation.test_record_table_reconciliation_service import (  # noqa: E501
-    _input,
 )
 from tests.context.table_maintenance.fakes.in_memory_table_maintenance_policies_repo import (
     InMemoryTableMaintenancePoliciesRepo,
@@ -24,6 +20,7 @@ from tests.context.table_maintenance.fakes.in_memory_table_maintenance_policies_
 from tests.context.table_maintenance.fakes.in_memory_table_reconciliations_repo import (
     InMemoryTableReconciliationsRepo,
 )
+from tests.context.table_maintenance.fakes.saved_reconciliation import saved_reconciliation
 
 REC_1 = "rc-00000000000000000000000001"
 UNKNOWN = "rc-00000000000000000000000009"
@@ -32,7 +29,7 @@ UNKNOWN = "rc-00000000000000000000000009"
 def test_get_reconciliation_by_id() -> None:
     """A recorded reconciliation reads by id with the fields the listing shows for it."""
     repo, policies = InMemoryTableReconciliationsRepo(), InMemoryTableMaintenancePoliciesRepo()
-    RecordTableReconciliationService(repo).execute(_input())
+    saved_reconciliation(repo)
 
     got = GetTableReconciliationService(repo, policies).execute(
         GetTableReconciliationUseCaseInput(reconciliation_id=REC_1)

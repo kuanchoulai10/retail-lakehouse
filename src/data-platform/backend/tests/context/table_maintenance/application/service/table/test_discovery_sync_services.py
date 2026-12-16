@@ -33,10 +33,10 @@ from context.table_maintenance.application.domain.model.table_discovery_policy i
 from context.table_maintenance.application.domain.service.catalog_discovery import catalogs_to_scan
 from context.table_maintenance.application.exceptions import ConcurrentUpdateError, ConflictError
 from context.table_maintenance.application.port.inbound.table import (
-    PlanTableMaintenanceUseCaseInput,
     ProcessTableHintUseCaseInput,
     SyncDiscoveredTablesUseCaseInput,
 )
+from context.table_maintenance.application.port.inbound.table_reconciliation import ReconcileTableUseCaseInput
 from context.table_maintenance.application.port.outbound.table import (
     PartitionSpecInfo,
     PartitionStats,
@@ -55,7 +55,7 @@ from tests.context.table_maintenance.application.domain.service.table_discovery_
     rules,
     table_target,
 )
-from tests.context.table_maintenance.fakes.plan_service_on_fakes import plan_service_on_fakes
+from tests.context.table_maintenance.fakes.reconcile_service_on_fakes import reconcile_service_on_fakes
 from tests.context.table_maintenance.fakes.track_calls import track_calls
 
 if TYPE_CHECKING:
@@ -1379,10 +1379,18 @@ def test_table_hint_for_managed_table_signals_but_cooldown_blocks_replan(
         catalog.observations[("iceberg", "sales", name)] = _busy_observation(uuid)
     assert hint.execute(_hint()).action == "notified"
     assert _calls(signals) == [("u-1", "updated", True)]
-    planner = plan_service_on_fakes(tables_repo, catalog, resolve_applicable_policy)
-    blocked = planner.execute(PlanTableMaintenanceUseCaseInput(table_uuid="u-1", now=now))
+    planner = reconcile_service_on_fakes(tables_repo, catalog, resolve_applicable_policy)
+    blocked = planner.execute(
+        ReconcileTableUseCaseInput(
+            reconciliation_id="rc-00000000000000000000000001", table_uuid="u-1", now=now, wake_reasons={"schedule": 1}
+        )
+    )
     assert (blocked.status, blocked.operations) == ("planned", ())
-    control = planner.execute(PlanTableMaintenanceUseCaseInput(table_uuid="u-2", now=now))
+    control = planner.execute(
+        ReconcileTableUseCaseInput(
+            reconciliation_id="rc-00000000000000000000000002", table_uuid="u-2", now=now, wake_reasons={"schedule": 1}
+        )
+    )
     assert "rewrite_data_files" in [o.operation for o in control.operations]
 
 

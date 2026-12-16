@@ -72,6 +72,7 @@ KNOWN_VERBS = {
     "Reset",
     "Rename",
     "Plan",
+    "Reconcile",
     "Record",
     "Release",
     "Set",

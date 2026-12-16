@@ -439,3 +439,36 @@ def test_a_success_that_names_no_fit_does_not_count_towards_a_smaller_size():
         t.record_operation_result(OP, True, T0, size=ComputeSize.M)
     assert t.operation_state(OP).last_successful_size is ComputeSize.M
     assert t.operation_state(OP).low_use_successes == 0
+
+
+def test_maintenance_state_carries_status_priority_and_operation_states():
+    """The maintenance state is what a reconciliation reads of the table: its status, priority and operation states."""
+    t = managed()
+    t.set_priority(TablePriority.P1, T1)
+    t.record_operation_result(OP, False, T1)
+    state = t.maintenance_state()
+    assert (state.status, state.priority, dict(state.operation_states)) == (
+        TableStatus.MANAGED,
+        TablePriority.P1,
+        dict(t.operation_states),
+    )
+    assert state.operation_state(OP) == t.operation_state(OP)
+    assert state.operation_state(MaintenanceOperation.EXPIRE_SNAPSHOTS) == OperationState()
+    assert state.skip_reason() is None
+
+
+def test_maintenance_state_skips_a_dropped_table_as_dropped():
+    """A dropped table is skipped as dropped."""
+    t = managed()
+    t.mark_dropped(T1)
+    assert t.maintenance_state().skip_reason() == "dropped"
+
+
+def test_maintenance_state_skips_an_unmanaged_or_undecided_table_as_unmanaged():
+    """An unmanaged table and an undecided one are both skipped as unmanaged."""
+    unmanaged = Table.register(TableId("u1"), NAME, UNMANAGED, T0)
+    undecided = Table.register_undecided(TableId("u2"), NAME, T0)
+    assert (unmanaged.maintenance_state().skip_reason(), undecided.maintenance_state().skip_reason()) == (
+        "unmanaged",
+        "unmanaged",
+    )

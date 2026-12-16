@@ -15,8 +15,6 @@ from context.table_maintenance.adapter.hybrid.temporal.inbound.activities import
 )
 from context.table_maintenance.application.exceptions import NotFoundError
 from context.table_maintenance.application.port.inbound.table import (
-    PlanTableMaintenanceUseCaseInput,
-    PlanTableMaintenanceUseCaseOutput,
     SyncDiscoveredTablesUseCaseInput,
 )
 from context.table_maintenance.application.port.inbound.table_maintenance_run import (
@@ -27,14 +25,15 @@ from context.table_maintenance.application.port.inbound.table_maintenance_run im
 )
 from context.table_maintenance.application.port.inbound.table_reconciliation import (
     ListTableReconciliationsUseCaseInput,
-    RecordTableReconciliationUseCaseInput,
+    ReconcileTableUseCaseInput,
+    RecordReconciliationStartUseCaseInput,
 )
 from context.table_maintenance.application.service.table_maintenance_run import (
     GetMaintenanceJobProcessesService,
 )
 from context.table_maintenance.application.service.table_reconciliation import (
     ListTableReconciliationsService,
-    RecordTableReconciliationService,
+    RecordReconciliationStartService,
 )
 from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.runs_repo_with_one_run import (
     runs_repo_with_one_run,
@@ -50,11 +49,11 @@ from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.use_case_fa
     FakeCancel,
     FakeCreateRuns,
     FakeDelete,
-    FakePlan,
     FakeRaisePriority,
-    FakeRecordReconciliation,
+    FakeReconcile,
     FakeRecordResult,
     FakeRecordRunning,
+    FakeRecordStart,
     FakeSkip,
     FakeStatus,
     FakeSubmit,
@@ -66,6 +65,7 @@ from tests.context.table_maintenance.fakes.in_memory_table_maintenance_policies_
 from tests.context.table_maintenance.fakes.in_memory_table_reconciliations_repo import (
     InMemoryTableReconciliationsRepo,
 )
+from tests.context.table_maintenance.fakes.saved_reconciliation import saved_reconciliation
 from tests.context.table_maintenance.fakes.scripted_read_maintenance_job_processes_gateway import (
     ScriptedReadMaintenanceJobProcessesGateway,
 )
@@ -86,12 +86,12 @@ def _reconcile(
     queue_wait_limit_seconds: int = 86400,
 ) -> tuple[TableReconciliationActivities, dict]:
     fakes = {
-        "plan": FakePlan(),
-        "record": FakeRecordReconciliation(),
+        "reconcile": FakeReconcile(),
+        "record_start": FakeRecordStart(),
     }
     activities = table_reconciliation_activities_with_fakes(
-        plan=fakes["plan"],
-        record=fakes["record"],
+        reconcile=fakes["reconcile"],
+        record_start=fakes["record_start"],
         attempt_deadline_seconds=attempt_deadline_seconds,
         max_attempts=max_attempts,
         queue_wait_limit_seconds=queue_wait_limit_seconds,
@@ -118,55 +118,6 @@ def _maintain(submit: FakeSubmit | None = None) -> tuple[TableMaintenanceActivit
         callback_base_url="http://cp:8000",
     )
     return activities, fakes
-
-
-def test_plan_passes_table_now_and_manual_operations_and_returns_dict():
-    """The plan activity passes the table, time and manual operations to the use case and returns a dict."""
-    activities, fakes = _reconcile()
-    result = activities.plan_table_maintenance(
-        {"table_uuid": "u1", "now": NOW, "manual_operations": ["expire_snapshots"]}
-    )
-    request = fakes["plan"].requests[0]
-    assert request.table_uuid == "u1"
-    assert request.now == NOW_DT
-    assert request.manual_operations == ("expire_snapshots",)
-    assert result == {
-        "status": "planned",
-        "reason": None,
-        "schedule_interval_seconds": 3600,
-        "catalog_commit_debounce_seconds": 300,
-        "table_name": "iceberg.sales.orders",
-        "operations": [
-            {
-                "operation": "rewrite_data_files",
-                "content": {
-                    "operation": "rewrite_data_files",
-                    "target_file_size_bytes": 536870912,
-                    "options": {"strategy": "binpack"},
-                    "partitions": [],
-                },
-                "start_size": "S",
-            }
-        ],
-        "dry_run": False,
-        "table_found": True,
-        "checks": [],
-        "policy_id": GOLD_POLICY_ID,
-        "policy_name": "gold",
-        "policy_version": 3,
-        "policy_target": {"type": "namespace", "path": ["iceberg", "sales"]},
-        "priority": "P3",
-        "attempt_deadline_seconds": 21600,
-        "max_attempts": 3,
-        "queue_wait_limit_seconds": 86400,
-    }
-
-
-def test_plan_payload_carries_policy_id_and_a_display_name():
-    """The plan crosses Temporal pointing at its policy by ``mp-`` id, with its name then for the records to keep."""
-    activities, _ = _reconcile()
-    result = activities.plan_table_maintenance({"table_uuid": "u1", "now": NOW})
-    assert (result["policy_id"], result["policy_name"]) == (GOLD_POLICY_ID, "gold")
 
 
 COMPACTION_CONTENT = {
@@ -199,124 +150,45 @@ EXPIRY_CONTENT = {
 }
 
 
-def _full_plan() -> PlanTableMaintenanceUseCaseOutput:
-    """Return a plan that sets every field, nested ones included, with datetimes and sequences."""
-    return PlanTableMaintenanceUseCaseOutput(
-        status="planned",
-        reason=None,
-        schedule_interval_seconds=900,
-        catalog_commit_debounce_seconds=None,
-        table_name="iceberg.sales.orders",
-        operations=(
-            PlanTableMaintenanceUseCaseOutput.Operation(
-                operation="rewrite_data_files",
-                content=COMPACTION_CONTENT,
-                start_size="M",
-            ),
-            PlanTableMaintenanceUseCaseOutput.Operation(
-                operation="expire_snapshots",
-                content=EXPIRY_CONTENT,
-            ),
-        ),
-        dry_run=False,
-        table_found=True,
-        checks=(
-            PlanTableMaintenanceUseCaseOutput.Check(
-                operation="rewrite_data_files",
-                reason="drifted",
-                measurements=(
-                    PlanTableMaintenanceUseCaseOutput.Measurement(
-                        key="small_files", observed=40, unit="files", threshold=10, comparison="gte", met=True
-                    ),
-                    PlanTableMaintenanceUseCaseOutput.Measurement(
-                        key="data_bytes", observed=1024, unit="bytes", threshold=None, comparison=None, met=None
-                    ),
-                ),
-                next_eligible_at=None,
-            ),
-            PlanTableMaintenanceUseCaseOutput.Check(
-                operation="expire_snapshots",
-                reason="in_failure_backoff",
-                measurements=(),
-                next_eligible_at=datetime(2026, 10, 24, 7, 0, tzinfo=UTC),
-                last_run_at=datetime(2026, 10, 24, 5, 0, tzinfo=UTC),
-                consecutive_failures=1,
-            ),
-        ),
-        policy_id=GOLD_POLICY_ID,
-        policy_name="gold",
-        policy_version=3,
-        policy_target={"type": "namespace", "path": ["iceberg", "sales"]},
-    )
+WORKFLOW_RECONCILE_REQUEST = {
+    "reconciliation_id": REC_1,
+    "table_uuid": "u1",
+    "now": NOW,
+    "wake_reasons": {"catalog_commit": 2, "manual_run": 1},
+    "manual_operations": ["expire_snapshots", "rewrite_manifests"],
+    "manual_priority": "P1",
+}
 
 
-def test_plan_payload_keeps_every_field_of_a_full_plan():
-    """The plan activity returns the exact dict the reconciliation workflow reads: lists, nested dicts, ISO times."""
-    plan = FakePlan(_full_plan())
-    activities, _ = _reconcile()
-    activities._plan = plan  # noqa: SLF001
-
-    result = activities.plan_table_maintenance({"table_uuid": "u1", "now": NOW, "manual_operations": None})
-
+def test_reconcile_passes_the_pass_and_returns_dict():
+    """The reconcile activity passes the pass's id, table, time, reasons and manual run, and returns a dict."""
+    activities, fakes = _reconcile()
+    result = activities.reconcile_table(dict(WORKFLOW_RECONCILE_REQUEST))
+    request = fakes["reconcile"].requests[0]
+    assert (request.reconciliation_id, request.table_uuid, request.now) == (REC_1, "u1", NOW_DT)
+    assert request.wake_reasons == {"catalog_commit": 2, "manual_run": 1}
+    assert (request.manual_operations, request.manual_priority) == (("expire_snapshots", "rewrite_manifests"), "P1")
     assert result == {
+        "recorded": True,
         "status": "planned",
         "reason": None,
-        "schedule_interval_seconds": 900,
-        "catalog_commit_debounce_seconds": None,
+        "schedule_interval_seconds": 3600,
+        "catalog_commit_debounce_seconds": 300,
         "table_name": "iceberg.sales.orders",
         "operations": [
             {
                 "operation": "rewrite_data_files",
-                "content": COMPACTION_CONTENT,
-                "start_size": "M",
-            },
-            {
-                "operation": "expire_snapshots",
-                "content": EXPIRY_CONTENT,
+                "content": {
+                    "operation": "rewrite_data_files",
+                    "target_file_size_bytes": 536870912,
+                    "options": {"strategy": "binpack"},
+                    "partitions": [],
+                },
                 "start_size": "S",
-            },
+            }
         ],
         "dry_run": False,
         "table_found": True,
-        "checks": [
-            {
-                "operation": "rewrite_data_files",
-                "reason": "drifted",
-                "measurements": [
-                    {
-                        "key": "small_files",
-                        "observed": 40,
-                        "unit": "files",
-                        "threshold": 10,
-                        "comparison": "gte",
-                        "met": True,
-                    },
-                    {
-                        "key": "data_bytes",
-                        "observed": 1024,
-                        "unit": "bytes",
-                        "threshold": None,
-                        "comparison": None,
-                        "met": None,
-                    },
-                ],
-                "next_eligible_at": None,
-                "last_run_at": None,
-                "consecutive_failures": 0,
-                "intervention_reason": None,
-                "last_written_at": None,
-            },
-            {
-                "operation": "expire_snapshots",
-                "reason": "in_failure_backoff",
-                "measurements": [],
-                "next_eligible_at": "2026-10-24T07:00:00+00:00",
-                "last_run_at": "2026-10-24T05:00:00+00:00",
-                "consecutive_failures": 1,
-                "intervention_reason": None,
-                "last_written_at": None,
-            },
-        ],
         "policy_id": GOLD_POLICY_ID,
         "policy_name": "gold",
         "policy_version": 3,
@@ -329,293 +201,121 @@ def test_plan_payload_keeps_every_field_of_a_full_plan():
     assert json.loads(json.dumps(result)) == result
 
 
-def _record_payload_of(plan: dict) -> dict:
-    """Return the record payload the reconciliation workflow builds from a plan, after a Temporal JSON trip."""
-    payload = {
-        "reconciliation_id": REC_1,
-        "reconciled_at": NOW,
-        "wake_reasons": {"catalog_commit": 2},
-        "table_uuid": "u1",
-        "dry_run": plan["dry_run"],
-        "status": plan["status"],
-        "skip_reason": plan["reason"],
-        "checks": plan["checks"],
-        "run_ids": {"rewrite_data_files": RUN_1},
-        "run_start_failed": False,
-        "policy_id": plan["policy_id"],
-        "policy_name": plan["policy_name"],
-        "policy_version": plan["policy_version"],
-        "policy_target": plan["policy_target"],
-    }
-    return json.loads(json.dumps(payload))
+def test_reconcile_input_is_built_from_the_payload_the_reconciliation_workflow_sends():
+    """The reconcile input reads the workflow's payload as sent: an ISO time, a dict of reasons, a list."""
+    built = ReconcileTableUseCaseInput.from_primitives(WORKFLOW_RECONCILE_REQUEST)
+
+    assert built == ReconcileTableUseCaseInput(
+        reconciliation_id=REC_1,
+        table_uuid="u1",
+        now=NOW_DT,
+        wake_reasons={"catalog_commit": 2, "manual_run": 1},
+        manual_operations=("expire_snapshots", "rewrite_manifests"),
+        manual_priority="P1",
+    )
 
 
-def test_plan_checks_come_back_into_the_record_input_unchanged():
-    """The plan's checks cross Temporal as lists of dicts; the record input reads them back as the plan wrote them."""
+def test_reconcile_input_takes_a_scheduled_payload_without_a_manual_run():
+    """A scheduled pass's payload names no manual operations and no manual priority."""
+    built = ReconcileTableUseCaseInput.from_primitives(
+        {
+            "reconciliation_id": REC_1,
+            "table_uuid": "u1",
+            "now": NOW,
+            "wake_reasons": {"schedule": 1},
+            "manual_operations": None,
+            "manual_priority": None,
+        }
+    )
+
+    assert built == ReconcileTableUseCaseInput(
+        reconciliation_id=REC_1, table_uuid="u1", now=NOW_DT, wake_reasons={"schedule": 1}
+    )
+
+
+def test_reconcile_activity_ignores_a_key_a_newer_workflow_sends():
+    """During a rolling deploy a newer workflow may send a key this worker does not know; the reconcile still runs."""
     activities, fakes = _reconcile()
-    activities._plan = FakePlan(_full_plan())  # noqa: SLF001
-    plan = activities.plan_table_maintenance({"table_uuid": "u1", "now": NOW})
-    payload = _record_payload_of(plan)
 
-    activities.record_table_reconciliation(payload)
+    activities.reconcile_table({**WORKFLOW_RECONCILE_REQUEST, "priority_hint": "high"})
 
-    (request,) = fakes["record"].requests
-    assert request == RecordTableReconciliationUseCaseInput.from_primitives(payload)
-    assert request.checks == (
-        {
-            "operation": "rewrite_data_files",
-            "reason": "drifted",
-            "measurements": [
-                {
-                    "key": "small_files",
-                    "observed": 40,
-                    "unit": "files",
-                    "threshold": 10,
-                    "comparison": "gte",
-                    "met": True,
-                },
-                {
-                    "key": "data_bytes",
-                    "observed": 1024,
-                    "unit": "bytes",
-                    "threshold": None,
-                    "comparison": None,
-                    "met": None,
-                },
-            ],
-            "next_eligible_at": None,
-            "last_run_at": None,
-            "consecutive_failures": 0,
-            "intervention_reason": None,
-            "last_written_at": None,
-        },
-        {
-            "operation": "expire_snapshots",
-            "reason": "in_failure_backoff",
-            "measurements": [],
-            "next_eligible_at": "2026-10-24T07:00:00+00:00",
-            "last_run_at": "2026-10-24T05:00:00+00:00",
-            "consecutive_failures": 1,
-            "intervention_reason": None,
-            "last_written_at": None,
-        },
-    )
-    assert (request.policy_id, request.policy_version, request.policy_target) == (
-        GOLD_POLICY_ID,
-        3,
-        {"type": "namespace", "path": ["iceberg", "sales"]},
+    assert fakes["reconcile"].requests == [ReconcileTableUseCaseInput.from_primitives(WORKFLOW_RECONCILE_REQUEST)]
+
+
+def test_reconcile_activity_refuses_a_payload_it_cannot_build_without_retry():
+    """A reconcile payload whose time is not an ISO string fails the activity at once."""
+    activities, fakes = _reconcile()
+
+    with pytest.raises(ApplicationError) as caught:
+        activities.reconcile_table({**WORKFLOW_RECONCILE_REQUEST, "now": 5})
+
+    assert caught.value.non_retryable
+    assert caught.value.type == "InvariantViolation"
+    assert fakes["reconcile"].requests == []
+
+
+def test_reconcile_carries_the_worker_run_settings():
+    """The plan tells the run its attempt deadline, attempts and queue wait limit, from the worker settings."""
+    activities, _ = _reconcile(attempt_deadline_seconds=120, max_attempts=5, queue_wait_limit_seconds=600)
+
+    result = activities.reconcile_table(dict(WORKFLOW_RECONCILE_REQUEST))
+
+    assert (result["attempt_deadline_seconds"], result["max_attempts"], result["queue_wait_limit_seconds"]) == (
+        120,
+        5,
+        600,
     )
 
 
-def _measured_plan() -> PlanTableMaintenanceUseCaseOutput:
-    """Return a plan whose checks hold measurements the domain accepts: a due compaction and a cooling expiry."""
-    return PlanTableMaintenanceUseCaseOutput(
-        status="planned",
-        reason=None,
-        schedule_interval_seconds=900,
-        catalog_commit_debounce_seconds=None,
-        table_name="iceberg.sales.orders",
-        operations=(),
-        checks=(
-            PlanTableMaintenanceUseCaseOutput.Check(
-                operation="rewrite_data_files",
-                reason="drifted",
-                measurements=(
-                    PlanTableMaintenanceUseCaseOutput.Measurement(
-                        key="small_files", observed=40, unit="count", threshold=10, comparison=">=", met=True
-                    ),
-                    PlanTableMaintenanceUseCaseOutput.Measurement(
-                        key="data_bytes", observed=1024, unit="bytes", threshold=None, comparison=None, met=None
-                    ),
-                ),
-                next_eligible_at=None,
-            ),
-            PlanTableMaintenanceUseCaseOutput.Check(
-                operation="expire_snapshots",
-                reason="in_run_cooldown",
-                measurements=(),
-                next_eligible_at=datetime(2026, 10, 24, 7, 0, tzinfo=UTC),
-            ),
-        ),
-        policy_id=GOLD_POLICY_ID,
-        policy_name="gold",
-        policy_version=3,
-        policy_target={"type": "namespace", "path": ["iceberg", "sales"]},
-    )
+WORKFLOW_RECORD_START_REQUEST = {
+    "reconciliation_id": REC_1,
+    "start": "started",
+    "run_ids": {"rewrite_data_files": RUN_1},
+}
 
 
-def test_plan_checks_are_recorded_as_the_measurements_the_plan_took():
-    """A plan's checks, through Temporal and the record activity, list back as the reconciliation's measurements."""
+def test_record_start_passes_every_field_and_returns_dict():
+    """The record start activity passes the reconciliation id, its start and its runs to the use case."""
+    activities, fakes = _reconcile()
+    result = activities.record_reconciliation_start(dict(WORKFLOW_RECORD_START_REQUEST))
+    assert fakes["record_start"].requests == [
+        RecordReconciliationStartUseCaseInput(
+            reconciliation_id=REC_1, start="started", run_ids={"rewrite_data_files": RUN_1}
+        )
+    ]
+    assert result == {"recorded": True}
+
+
+def test_a_recorded_start_reaches_the_saved_reconciliation():
+    """The start the workflow records, through Temporal's JSON and the activity, lists the started run."""
     activities, _ = _reconcile()
-    activities._plan = FakePlan(_measured_plan())  # noqa: SLF001
     repo = InMemoryTableReconciliationsRepo()
-    activities._record = RecordTableReconciliationService(repo)  # noqa: SLF001
-    plan = activities.plan_table_maintenance({"table_uuid": "u1", "now": NOW})
+    saved_reconciliation(repo, reconciliation_id=REC_1, table_uuid="u1", run_ids={})
+    activities._record_start = RecordReconciliationStartService(repo)  # noqa: SLF001
 
-    assert activities.record_table_reconciliation(_record_payload_of(plan)) == {"recorded": True}
+    payload = json.loads(json.dumps(WORKFLOW_RECORD_START_REQUEST))
+    assert activities.record_reconciliation_start(payload) == {"recorded": True}
+    assert activities.record_reconciliation_start(payload) == {"recorded": False}
 
     (listed,) = (
         ListTableReconciliationsService(repo, InMemoryTableMaintenancePoliciesRepo())
         .execute(ListTableReconciliationsUseCaseInput(table_uuid="u1"))
         .items
     )
-    assert [(op.operation, op.result, op.next_eligible_at) for op in listed.operations] == [
-        ("rewrite_data_files", "started", None),
-        ("expire_snapshots", "cooling_down", datetime(2026, 10, 24, 7, 0, tzinfo=UTC)),
-    ]
-    assert [(m.key, m.observed, m.threshold, m.comparison, m.met) for m in listed.operations[0].measurements] == [
-        ("small_files", 40, 10, ">=", True),
-        ("data_bytes", 1024, None, None, None),
+    assert [(op.operation, op.result, op.run_id) for op in listed.operations] == [
+        ("rewrite_data_files", "started", RUN_1)
     ]
 
 
-WORKFLOW_PLAN_REQUEST = {
-    "table_uuid": "u1",
-    "now": NOW,
-    "manual_operations": ["expire_snapshots", "rewrite_manifests"],
-}
-
-
-def test_plan_input_is_built_from_the_payload_the_reconciliation_workflow_sends():
-    """The plan input reads the workflow's payload as sent: an ISO time and a list of operations."""
-    built = PlanTableMaintenanceUseCaseInput.from_primitives(WORKFLOW_PLAN_REQUEST)
-
-    assert built == PlanTableMaintenanceUseCaseInput(
-        table_uuid="u1",
-        now=NOW_DT,
-        manual_operations=("expire_snapshots", "rewrite_manifests"),
-    )
-
-
-def test_plan_activity_hands_the_use_case_the_input_built_from_the_payload():
-    """The plan activity builds the use case input from the workflow payload with from_primitives."""
-    activities, fakes = _reconcile()
-
-    activities.plan_table_maintenance(dict(WORKFLOW_PLAN_REQUEST))
-
-    assert fakes["plan"].requests == [PlanTableMaintenanceUseCaseInput.from_primitives(WORKFLOW_PLAN_REQUEST)]
-
-
-def test_plan_activity_ignores_a_key_a_newer_workflow_sends():
-    """During a rolling deploy a newer workflow may send a key this worker does not know; the plan still runs."""
-    activities, fakes = _reconcile()
-
-    activities.plan_table_maintenance({**WORKFLOW_PLAN_REQUEST, "priority_hint": "high"})
-
-    assert fakes["plan"].requests == [PlanTableMaintenanceUseCaseInput.from_primitives(WORKFLOW_PLAN_REQUEST)]
-
-
-def test_plan_input_takes_a_scheduled_payload_without_operations():
-    """A scheduled plan's payload names no manual operations."""
-    built = PlanTableMaintenanceUseCaseInput.from_primitives(
-        {"table_uuid": "u1", "now": NOW, "manual_operations": None}
-    )
-
-    assert built == PlanTableMaintenanceUseCaseInput(table_uuid="u1", now=NOW_DT)
-
-
-def test_plan_activity_refuses_a_payload_it_cannot_build_without_retry():
-    """A plan payload whose time is not an ISO string fails the activity at once."""
+def test_record_start_activity_refuses_a_start_it_does_not_know_without_retry():
+    """A start the use case does not take fails the activity at once."""
     activities, fakes = _reconcile()
 
     with pytest.raises(ApplicationError) as caught:
-        activities.plan_table_maintenance({"table_uuid": "u1", "now": 5})
+        activities.record_reconciliation_start({**WORKFLOW_RECORD_START_REQUEST, "start": "maybe"})
 
     assert caught.value.non_retryable
-    assert caught.value.type == "InvariantViolation"
-    assert fakes["plan"].requests == []
-
-
-def test_plan_carries_the_attempt_deadline():
-    """The plan tells the run how long each attempt may take, from the worker setting."""
-    activities, _ = _reconcile(attempt_deadline_seconds=120)
-
-    result = activities.plan_table_maintenance({"table_uuid": "u1", "now": NOW})
-
-    assert result["attempt_deadline_seconds"] == 120
-
-
-def test_plan_carries_the_max_attempts():
-    """The plan tells the run how many attempts each operation gets, from the worker setting."""
-    activities, _ = _reconcile(max_attempts=5)
-
-    result = activities.plan_table_maintenance({"table_uuid": "u1", "now": NOW})
-
-    assert result["max_attempts"] == 5
-
-
-def test_plan_carries_the_queue_wait_limit():
-    """The plan tells the run how long each attempt may wait in its queue, from the worker setting."""
-    activities, _ = _reconcile(queue_wait_limit_seconds=600)
-
-    result = activities.plan_table_maintenance({"table_uuid": "u1", "now": NOW})
-
-    assert result["queue_wait_limit_seconds"] == 600
-
-
-def test_plan_without_manual_operations_defaults_to_none():
-    """The plan activity passes no manual operations when the request names none."""
-    activities, fakes = _reconcile()
-    activities.plan_table_maintenance({"table_uuid": "u1", "now": NOW})
-    assert fakes["plan"].requests[0].manual_operations is None
-
-
-def test_plan_passes_the_manual_priority_and_defaults_to_none():
-    """The plan activity hands the use case the manual priority of its payload, None when it names none."""
-    activities, fakes = _reconcile()
-    activities.plan_table_maintenance({"table_uuid": "u1", "now": NOW, "manual_priority": "P0"})
-    activities.plan_table_maintenance({"table_uuid": "u1", "now": NOW})
-    assert [r.manual_priority for r in fakes["plan"].requests] == ["P0", None]
-
-
-CHECK = {
-    "operation": "rewrite_data_files",
-    "reason": "drifted",
-    "measurements": [],
-    "next_eligible_at": None,
-}
-
-
-def test_record_reconciliation_passes_every_field_and_returns_dict():
-    """The record activity passes the reconciliation, its reasons, checks and run link to the use case."""
-    activities, fakes = _reconcile()
-    result = activities.record_table_reconciliation(
-        {
-            "reconciliation_id": REC_1,
-            "table_uuid": "u1",
-            "reconciled_at": NOW,
-            "wake_reasons": {"catalog_commit": 3, "previous_run_finished": 1},
-            "dry_run": False,
-            "status": "planned",
-            "skip_reason": None,
-            "checks": [CHECK],
-            "run_ids": {"rewrite_data_files": RUN_1},
-            "run_start_failed": False,
-            "policy_id": NIGHTLY_POLICY_ID,
-            "policy_name": "nightly",
-            "policy_version": 4,
-            "policy_target": {"type": "catalog", "path": ["prod"]},
-        }
-    )
-    assert fakes["record"].requests == [
-        RecordTableReconciliationUseCaseInput(
-            reconciliation_id=REC_1,
-            table_uuid="u1",
-            reconciled_at=NOW_DT,
-            wake_reasons={"catalog_commit": 3, "previous_run_finished": 1},
-            dry_run=False,
-            status="planned",
-            skip_reason=None,
-            checks=(CHECK,),
-            run_ids={"rewrite_data_files": RUN_1},
-            run_start_failed=False,
-            policy_id=NIGHTLY_POLICY_ID,
-            policy_name="nightly",
-            policy_version=4,
-            policy_target={"type": "catalog", "path": ["prod"]},
-        )
-    ]
-    assert result == {"recorded": True}
+    assert fakes["record_start"].requests == []
 
 
 def test_submit_injects_the_result_report_base_url():

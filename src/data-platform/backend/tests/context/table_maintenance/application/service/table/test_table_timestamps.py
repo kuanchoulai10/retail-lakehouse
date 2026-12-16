@@ -17,10 +17,10 @@ from context.table_maintenance.application.domain.model.table import Table, Tabl
 from context.table_maintenance.application.port.inbound.table import (
     GetTableUseCaseInput,
     ListTablesUseCaseInput,
-    PlanTableMaintenanceUseCaseInput,
     ProcessTableHintUseCaseInput,
     SyncDiscoveredTablesUseCaseInput,
 )
+from context.table_maintenance.application.port.inbound.table_reconciliation import ReconcileTableUseCaseInput
 from context.table_maintenance.application.port.outbound.table import SnapshotInfo, TableObservation
 from context.table_maintenance.application.service.table import (
     GetTableService,
@@ -32,7 +32,7 @@ from tests.context.table_maintenance.application.domain.service.table_discovery_
     MANAGE_ALL,
     NOW,
 )
-from tests.context.table_maintenance.fakes.plan_service_on_fakes import plan_service_on_fakes
+from tests.context.table_maintenance.fakes.reconcile_service_on_fakes import reconcile_service_on_fakes
 from tests.context.table_maintenance.fakes.track_calls import track_calls
 
 EARLIER = datetime(2026, 10, 24, 11, 0, tzinfo=UTC)
@@ -269,8 +269,10 @@ def test_a_reconcile_saves_the_newest_commit_it_observes(tables_repo, catalog, r
     _row(tables_repo, EARLIER).record_last_commit(COMMIT)
     catalog.observations[("iceberg", "sales", "orders")] = _observation(COMMIT, NEWER_COMMIT)
     track_calls(tables_repo, "update", "tables.update", log, lambda t: t.id.value)
-    plan_service_on_fakes(tables_repo, catalog, resolve_applicable_policy).execute(
-        PlanTableMaintenanceUseCaseInput(table_uuid="u-1", now=now)
+    reconcile_service_on_fakes(tables_repo, catalog, resolve_applicable_policy).execute(
+        ReconcileTableUseCaseInput(
+            reconciliation_id="rc-00000000000000000000000001", table_uuid="u-1", now=now, wake_reasons={"schedule": 1}
+        )
     )
     assert log == []
     assert tables_repo.commit_writes == [("u-1", NEWER_COMMIT)]
@@ -284,8 +286,10 @@ def test_a_reconcile_that_observes_no_newer_commit_saves_nothing(
     _row(tables_repo, EARLIER).record_last_commit(NEWER_COMMIT)
     catalog.observations[("iceberg", "sales", "orders")] = _observation(COMMIT, NEWER_COMMIT)
     track_calls(tables_repo, "update", "tables.update", log, lambda t: t.id.value)
-    plan_service_on_fakes(tables_repo, catalog, resolve_applicable_policy).execute(
-        PlanTableMaintenanceUseCaseInput(table_uuid="u-1", now=now)
+    reconcile_service_on_fakes(tables_repo, catalog, resolve_applicable_policy).execute(
+        ReconcileTableUseCaseInput(
+            reconciliation_id="rc-00000000000000000000000001", table_uuid="u-1", now=now, wake_reasons={"schedule": 1}
+        )
     )
     assert log == []
     assert tables_repo.commit_writes == []

@@ -241,8 +241,8 @@ from enum import StrEnum
 
 
 class TableReconciliationActivity(StrEnum):
-    PLAN_TABLE_MAINTENANCE = "plan_table_maintenance"
-    RECORD_TABLE_RECONCILIATION = "record_table_reconciliation"
+    RECONCILE_TABLE = "reconcile_table"
+    RECORD_RECONCILIATION_START = "record_reconciliation_start"
 """
 
 _NAMED_BY_STRING = """
@@ -250,13 +250,13 @@ from temporalio import activity
 
 
 class TableReconciliationActivities:
-    @activity.defn(name=TableReconciliationActivity.PLAN_TABLE_MAINTENANCE)
-    def plan_table_maintenance(self, request):
-        return self._plan.execute(request)
+    @activity.defn(name=TableReconciliationActivity.RECONCILE_TABLE)
+    def reconcile_table(self, request):
+        return self._reconcile.execute(request)
 
-    @activity.defn(name="record_table_reconciliation")
-    def record_table_reconciliation(self, request):
-        return self._record.execute(request)
+    @activity.defn(name="record_reconciliation_start")
+    def record_reconciliation_start(self, request):
+        return self._record_start.execute(request)
 
     @activity.defn(name=TableReconciliationActivity.ARCHIVE_RECONCILIATIONS)
     def archive_reconciliations(self, request):
@@ -271,7 +271,7 @@ def test_scan_reports_a_member_no_method_is_decorated_with(tmp_path: Path):
     (tmp_path / "activities").mkdir()
     (tmp_path / "activities" / "table_reconciliation_activities.py").write_text(_NAMED_BY_STRING)
     assert unscanned_activity_members(tmp_path / "contracts", tmp_path / "activities") == [
-        "TableReconciliationActivity.RECORD_TABLE_RECONCILIATION is not a decorated activity",
+        "TableReconciliationActivity.RECORD_RECONCILIATION_START is not a decorated activity",
         "TableReconciliationActivity.ARCHIVE_RECONCILIATIONS is not an activity enum member",
     ]
 

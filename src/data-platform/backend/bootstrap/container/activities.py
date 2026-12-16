@@ -29,8 +29,8 @@ class Activities:
         """Return every activity method, bound to its instance."""
         reconciliation, maintenance = self.reconciliation, self.maintenance
         return [
-            reconciliation.plan_table_maintenance,
-            reconciliation.record_table_reconciliation,
+            reconciliation.reconcile_table,
+            reconciliation.record_reconciliation_start,
             reconciliation.get_workflow_running,
             reconciliation.create_maintenance_runs,
             reconciliation.skip_maintenance_runs,

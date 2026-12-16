@@ -15,7 +15,6 @@ if TYPE_CHECKING:
         ListTableCommitsUseCase,
         ListTableMetricsUseCase,
         ListTablesUseCase,
-        PlanTableMaintenanceUseCase,
         ProcessTableHintUseCase,
         SetTablePriorityUseCase,
         SyncDiscoveredTablesUseCase,
@@ -66,7 +65,8 @@ if TYPE_CHECKING:
         GetTableReconciliationUseCase,
         IssueTableReconciliationIdUseCase,
         ListTableReconciliationsUseCase,
-        RecordTableReconciliationUseCase,
+        ReconcileTableUseCase,
+        RecordReconciliationStartUseCase,
     )
 
 
@@ -116,13 +116,13 @@ class UseCases:
     get_maintenance_job_processes: GetMaintenanceJobProcessesUseCase
     record_maintenance_attempt_running: RecordMaintenanceAttemptRunningUseCase
     raise_table_maintenance_run_priority: RaiseTableMaintenanceRunPriorityUseCase
-    plan_table_maintenance: PlanTableMaintenanceUseCase
+    reconcile_table: ReconcileTableUseCase
     skip_table_maintenance_run: SkipTableMaintenanceRunUseCase
     cancel_table_maintenance_run: CancelTableMaintenanceRunUseCase
     issue_table_maintenance_run_ids: IssueTableMaintenanceRunIdsUseCase
     submit_maintenance_operation: SubmitMaintenanceOperationUseCase
     get_table_reconciliation: GetTableReconciliationUseCase
     list_table_reconciliations: ListTableReconciliationsUseCase
-    record_table_reconciliation: RecordTableReconciliationUseCase
+    record_reconciliation_start: RecordReconciliationStartUseCase
     issue_table_reconciliation_id: IssueTableReconciliationIdUseCase
     get_platform_settings: GetPlatformSettingsUseCase

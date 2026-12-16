@@ -30,11 +30,6 @@ from context.table_maintenance.application.port.inbound.table_reconciliation imp
 )
 from context.table_maintenance.application.service.table_reconciliation import (
     ListTableReconciliationsService,
-    RecordTableReconciliationService,
-)
-from tests.context.table_maintenance.application.service.table_reconciliation.test_record_table_reconciliation_service import (  # noqa: E501
-    _due_check,
-    _input,
 )
 from tests.context.table_maintenance.fakes.in_memory_table_maintenance_policies_repo import (
     InMemoryTableMaintenancePoliciesRepo,
@@ -42,6 +37,7 @@ from tests.context.table_maintenance.fakes.in_memory_table_maintenance_policies_
 from tests.context.table_maintenance.fakes.in_memory_table_reconciliations_repo import (
     InMemoryTableReconciliationsRepo,
 )
+from tests.context.table_maintenance.fakes.saved_reconciliation import saved_reconciliation
 
 RUN_1 = "mr-00000000000000000000000001"
 REC_1 = "rc-00000000000000000000000001"
@@ -53,7 +49,7 @@ NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 def test_maps_a_recorded_reconciliation_to_plain_items() -> None:
     """Enums become strings, measurements carry met, each operation's run_id is a string."""
     repo = InMemoryTableReconciliationsRepo()
-    RecordTableReconciliationService(repo).execute(_input())
+    saved_reconciliation(repo)
 
     output = ListTableReconciliationsService(repo, InMemoryTableMaintenancePoliciesRepo()).execute(
         ListTableReconciliationsUseCaseInput(table_uuid="table-1")
@@ -70,15 +66,13 @@ def test_maps_a_recorded_reconciliation_to_plain_items() -> None:
 def test_list_shows_the_run_of_each_operation() -> None:
     """Each started operation lists its own run; an operation that did not start lists none."""
     repo = InMemoryTableReconciliationsRepo()
-    not_needed = {
-        "operation": "rewrite_manifests",
-        "reason": "at_desired_state",
-        "measurements": [],
-        "next_eligible_at": None,
-    }
-    checks = (_due_check("rewrite_data_files"), _due_check("expire_snapshots"), not_needed)
-    RecordTableReconciliationService(repo).execute(
-        _input(checks=checks, run_ids={"rewrite_data_files": RUN_1, "expire_snapshots": RUN_2})
+    assessments = (
+        _assessment(MaintenanceOperation.REWRITE_DATA_FILES, AssessmentReason.DRIFTED),
+        _assessment(MaintenanceOperation.REWRITE_MANIFESTS, AssessmentReason.AT_DESIRED_STATE),
+        _assessment(MaintenanceOperation.EXPIRE_SNAPSHOTS, AssessmentReason.DRIFTED),
+    )
+    saved_reconciliation(
+        repo, assessments=assessments, run_ids={"rewrite_data_files": RUN_1, "expire_snapshots": RUN_2}
     )
 
     (item,) = (
@@ -102,9 +96,7 @@ def test_reconciliation_record_points_at_the_policy_id_and_lists_its_name() -> N
         TableMaintenancePolicyName(value="nightly"), MaintenancePolicyContent.platform_default(), NOW
     )
     policies.create(nightly)
-    RecordTableReconciliationService(repo).execute(
-        _input(policy_id=nightly.id.value, policy_name="nightly", policy_version=4)
-    )
+    saved_reconciliation(repo, policy_id=nightly.id.value, policy_name="nightly", policy_version=4)
 
     (item,) = (
         ListTableReconciliationsService(repo, policies)
@@ -124,9 +116,7 @@ def test_reconciliation_keeps_the_policy_name_after_the_policy_is_deleted() -> N
         TableMaintenancePolicyName(value="nightly"), MaintenancePolicyContent.platform_default(), NOW
     )
     policies.create(nightly)
-    RecordTableReconciliationService(repo).execute(
-        _input(policy_id=nightly.id.value, policy_name="nightly", policy_version=4)
-    )
+    saved_reconciliation(repo, policy_id=nightly.id.value, policy_name="nightly", policy_version=4)
     policies.delete(nightly.id)
 
     (item,) = (
@@ -153,7 +143,7 @@ def test_a_reconciliation_under_a_live_policy_lists_its_current_name() -> None:
             updated_at=NOW,
         )
     )
-    RecordTableReconciliationService(repo).execute(_input(policy_id=policy_id.value, policy_name="nightly"))
+    saved_reconciliation(repo, policy_id=policy_id.value, policy_name="nightly")
 
     (item,) = (
         ListTableReconciliationsService(repo, policies)
@@ -167,18 +157,21 @@ def test_a_reconciliation_under_a_live_policy_lists_its_current_name() -> None:
 def test_before_and_limit_are_passed_to_the_repo() -> None:
     """The cursor and the page size reach the repository."""
     repo = InMemoryTableReconciliationsRepo()
-    record = RecordTableReconciliationService(repo)
     older, newer = TableReconciliationId.new().value, TableReconciliationId.new().value
-    record.execute(
-        _input(reconciliation_id=older, reconciled_at=NOW - timedelta(hours=1), run_ids={"rewrite_data_files": RUN_1})
+    saved_reconciliation(
+        repo, reconciliation_id=older, reconciled_at=NOW - timedelta(hours=1), run_ids={"rewrite_data_files": RUN_1}
     )
-    record.execute(_input(reconciliation_id=newer, reconciled_at=NOW, run_ids={"rewrite_data_files": RUN_2}))
+    saved_reconciliation(repo, reconciliation_id=newer, reconciled_at=NOW, run_ids={"rewrite_data_files": RUN_2})
 
     output = ListTableReconciliationsService(repo, InMemoryTableMaintenancePoliciesRepo()).execute(
         ListTableReconciliationsUseCaseInput(table_uuid="table-1", before=NOW, limit=1)
     )
 
     assert [i.reconciliation_id for i in output.items] == [older]
+
+
+def _assessment(operation: MaintenanceOperation, reason: AssessmentReason) -> MaintenanceRunAssessment:
+    return MaintenanceRunAssessment(operation=operation, reason=reason)
 
 
 def _listed_results(repo: InMemoryTableReconciliationsRepo) -> list[tuple[str, str, str | None]]:
@@ -215,9 +208,9 @@ def _pending_reconciliation() -> TableReconciliation:
 def test_a_due_assessment_lists_the_result_of_its_plan_start() -> None:
     """A due assessment reads as started, start failed or would start, from the reconciliation's plan start."""
     started, failed, dry = (InMemoryTableReconciliationsRepo() for _ in range(3))
-    RecordTableReconciliationService(started).execute(_input())
-    RecordTableReconciliationService(failed).execute(_input(run_ids={}, run_start_failed=True))
-    RecordTableReconciliationService(dry).execute(_input(run_ids={}, dry_run=True))
+    saved_reconciliation(started)
+    saved_reconciliation(failed, run_ids={}, start_failed=True)
+    saved_reconciliation(dry, run_ids={}, dry_run=True)
 
     assert _listed_results(started) == [("rewrite_data_files", "started", RUN_1)]
     assert _listed_results(failed) == [("rewrite_data_files", "start_failed", None)]
@@ -251,7 +244,7 @@ def test_a_due_assessment_of_a_pending_or_unstarted_plan_lists_without_a_run() -
 def test_an_assessment_that_is_not_due_lists_its_old_result(reason: str, result: str) -> None:
     """Each reason that is not due reads as the result the console shows for it."""
     repo = InMemoryTableReconciliationsRepo()
-    check = {"operation": "rewrite_manifests", "reason": reason, "measurements": [], "next_eligible_at": None}
-    RecordTableReconciliationService(repo).execute(_input(checks=(check,), run_ids={}))
+    assessment = _assessment(MaintenanceOperation.REWRITE_MANIFESTS, AssessmentReason(reason))
+    saved_reconciliation(repo, assessments=(assessment,), run_ids={})
 
     assert _listed_results(repo) == [("rewrite_manifests", result, None)]

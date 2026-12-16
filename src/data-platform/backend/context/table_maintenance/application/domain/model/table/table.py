@@ -21,6 +21,9 @@ from context.table_maintenance.application.domain.model.shared import (
 from context.table_maintenance.application.domain.model.table.invalid_table_transition import (
     InvalidTableTransition,
 )
+from context.table_maintenance.application.domain.model.table.maintenance_state import (
+    MaintenanceState,
+)
 from context.table_maintenance.application.domain.model.table.operation_state import (
     OperationState,
 )
@@ -147,6 +150,10 @@ class Table(AggregateRoot[TableId]):
     def operation_state(self, op: MaintenanceOperation) -> OperationState:
         """Return the state of one operation, empty if never attempted."""
         return self.operation_states.get(op, OperationState())
+
+    def maintenance_state(self) -> MaintenanceState:
+        """Return what a reconciliation reads of the table: its status, priority and operation states."""
+        return MaintenanceState(status=self.status, priority=self.priority, operation_states=self.operation_states)
 
     def _ensure_not_dropped(self) -> None:
         if self.status == TableStatus.DROPPED:

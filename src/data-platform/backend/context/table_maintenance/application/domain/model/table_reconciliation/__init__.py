@@ -11,6 +11,9 @@ from context.table_maintenance.application.domain.model.table_reconciliation.pla
 from context.table_maintenance.application.domain.model.table_reconciliation.plan_start_already_recorded import (
     PlanStartAlreadyRecorded,
 )
+from context.table_maintenance.application.domain.model.table_reconciliation.reconciled_table import (
+    ReconciledTable,
+)
 from context.table_maintenance.application.domain.model.table_reconciliation.reconciliation_outcome import (
     ReconciliationOutcome,
 )
@@ -25,6 +28,7 @@ __all__ = [
     "MaintenanceRunAssessment",
     "PlanStart",
     "PlanStartAlreadyRecorded",
+    "ReconciledTable",
     "ReconciliationOutcome",
     "TableReconciliation",
     "WakeReason",

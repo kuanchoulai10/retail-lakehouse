@@ -67,7 +67,7 @@ class TableReconciliationWorkflow:
     """Plan and start the maintenance runs of one table, one run at a time.
 
     The loop wakes on its timer (the table's schedule interval, from the last plan;
-    one hour at first) or on any signal, and then asks ``plan_table_maintenance``,
+    one hour at first) or on any signal, and then asks ``reconcile_table``,
     which reloads the table: the database is the authority on whether the table is
     managed and the policy applies at plan time, so a policy change only wakes the
     loop. A non-empty plan starts a ``TableMaintenanceWorkflow`` child that outlives
@@ -122,23 +122,25 @@ class TableReconciliationWorkflow:
     debounce drops the window a commit opened while it ran. The open window and its
     commits survive continue-as-new. The reasons accumulate, through runs in flight
     and continue-as-new, until the next plan takes them; reasons that arrive while a
-    plan is running belong to the plan they wake next. After each plan that found
-    the table, ``record_table_reconciliation`` stores the reconciliation with those
-    reasons, the plan's checks and, for each operation the started child runs, the id of
-    its run (none when the start failed). Before the child starts, every run of the plan is
+    plan is running belong to the plan they wake next. Each pass sends them to
+    ``reconcile_table``, which decides the plan and saves the reconciliation of a table it
+    knows under the pass's reconciliation id (a retry replaces the one it saved), with its plan
+    start pending when it planned operations. ``record_reconciliation_start`` then records what
+    became of that start: ``started`` with the id of each operation's run, ``start_failed`` or
+    ``not_started``. Before the child starts, every run of the plan is
     created, pending, in one activity and one transaction (``create_maintenance_runs``), so the
     record links only runs that exist: a create that fails starts no child and records the start
     failed, with no run, and a child refused its start after the create skips the runs created
     for it (``skip_maintenance_runs``) and records the same. The child is given the run ids the
     record links, one per planned operation, and reports them back; a report is matched by that
-    whole list. A failed plan records nothing and drops its reasons; a
-    failed record is logged and the loop goes on. Each run ends once, counted as
+    whole list. A failed reconcile drops its reasons; a
+    failed record of the start is logged and the loop goes on. Each run ends once, counted as
     ``previous_run_finished``: when its ``maintenance_finished`` arrives or when it
     is given up, whichever comes first (a report after the give-up is ignored). The
     loop never plans without a reason: a wake that leaves no reason and finds the
     plan timer not yet due (such as a stale wake left by a report during the give-up
     grace) goes back to waiting. A plan with operations that is not started because
-    the workflow is stopping is not recorded either, since its due operations
+    the workflow is stopping is recorded ``not_started``, since its due operations
     neither started nor failed to start.
 
     The workflow tags itself with its table UUID when it starts, and with the
@@ -157,8 +159,8 @@ class TableReconciliationWorkflow:
     (``get_workflow_running``) for one carried through continue-as-new, and for at
     most the report activity's worst case (``TableMaintenanceActivityPolicy``),
     after which the start is tried and, if refused, recorded as a failed start. A
-    ``stop`` that arrives during that wait starts no run, and the plan is not
-    recorded, like one planned while stopping. A manual trigger is consumed only
+    ``stop`` that arrives during that wait starts no run, and the plan is recorded
+    not started, like one planned while stopping. A manual trigger is consumed only
     by a run that started, so a refused start keeps it pending for the next plan.
 
     Each pass asks the application for its reconciliation id (``rc-``) before planning and, after a
@@ -650,10 +652,12 @@ class TableReconciliationWorkflow:
         self._woken = False
         try:
             plan = await workflow.execute_activity(
-                TableReconciliationActivity.PLAN_TABLE_MAINTENANCE,
+                TableReconciliationActivity.RECONCILE_TABLE,
                 {
+                    "reconciliation_id": reconciliation_id,
                     "table_uuid": self._table_uuid,
                     "now": now.isoformat(),
+                    "wake_reasons": reasons,
                     "manual_operations": manual or None,
                     "manual_priority": manual_priority if manual is not None else None,
                 },
@@ -670,46 +674,41 @@ class TableReconciliationWorkflow:
         self._follow_plan_triggers(plan)
         self._next_plan_at = workflow.now() + self._interval
         self._tag_table_name(plan["table_name"])
-        record = {"reconciliation_id": reconciliation_id, "reconciled_at": now.isoformat(), "wake_reasons": reasons}
         if self._stopping:
             if plan["status"] != "skip" and plan["operations"]:
-                self._drop_unstarted_plan(manual, reconciliation_id)
+                await self._drop_unstarted_plan(plan, manual, reconciliation_id)
             else:
                 self._consume_manual(manual, "the workflow is stopping")
-                await self._record(record, plan, run_ids={}, run_start_failed=False)
             return False
         if plan["status"] == "skip":
             self._consume_manual(manual, f"the table is skipped ({plan['reason']})")
-            await self._record(record, plan, run_ids={}, run_start_failed=False)
             return plan["reason"] in _ENDING_REASONS
         if not plan["operations"]:
             self._consume_manual(manual, "nothing was planned")
-            await self._record(record, plan, run_ids={}, run_start_failed=False)
             return False
         await self._await_closing()
         if self._stopping:
-            self._drop_unstarted_plan(manual, reconciliation_id)
+            await self._drop_unstarted_plan(plan, manual, reconciliation_id)
             return False
-        await self._create_and_start(plan, manual, reconciliation_id, record)
+        await self._create_and_start(plan, manual, reconciliation_id)
         return False
 
-    async def _create_and_start(
-        self, plan: dict[str, Any], manual: list[str] | None, reconciliation_id: str, record: dict[str, Any]
-    ) -> None:
-        """Create the plan's runs, start the child that runs them, and record the reconciliation.
+    async def _create_and_start(self, plan: dict[str, Any], manual: list[str] | None, reconciliation_id: str) -> None:
+        """Create the plan's runs, start the child that runs them, and record the plan start.
 
-        Runs are linked only when the create succeeded and the child started. A stop that arrived
-        while the run ids were issued creates no run, and one during the create skips the runs; both
-        drop the plan unrecorded, as a stop before them does.
+        The start is recorded ``started``, with each operation's run id, only when the create succeeded
+        and the child started, else ``start_failed``. A stop that arrived while the run ids were issued
+        creates no run, and one during the create skips the runs; both record the plan ``not_started``,
+        as a stop before them does.
         """
         run_ids = await self._issue_run_ids(plan)
         if self._stopping:
-            self._drop_unstarted_plan(manual, reconciliation_id)
+            await self._drop_unstarted_plan(plan, manual, reconciliation_id)
             return
         created = await self._create_runs(plan, manual is not None, run_ids)
         if created and self._stopping:
             await self._skip_runs(run_ids, _STOPPED_BEFORE_START)
-            self._drop_unstarted_plan(manual, reconciliation_id)
+            await self._drop_unstarted_plan(plan, manual, reconciliation_id)
             return
         started = created and await self._start_run(plan, manual is not None, run_ids)
         if created and not started:
@@ -718,9 +717,11 @@ class TableReconciliationWorkflow:
             self._consume_manual(manual, None)
         elif manual is not None:
             workflow.logger.info("keeping manual trigger %s: its run did not start", manual)
-        operations = [op["operation"] for op in plan["operations"]]
-        links = dict(zip(operations, run_ids, strict=True)) if started else {}
-        await self._record(record, plan, run_ids=links, run_start_failed=not started)
+        if started:
+            operations = [op["operation"] for op in plan["operations"]]
+            await self._record_start(plan, reconciliation_id, "started", dict(zip(operations, run_ids, strict=True)))
+        else:
+            await self._record_start(plan, reconciliation_id, "start_failed", {})
 
     def _follow_plan_triggers(self, plan: dict[str, Any]) -> None:
         """Take the schedule interval and the commit debounce from the plan.
@@ -812,47 +813,36 @@ class TableReconciliationWorkflow:
                 raise asyncio.CancelledError from error
             workflow.logger.error("skipping maintenance runs %s failed: %s", run_ids, error)
 
-    async def _record(
-        self, record: dict[str, Any], plan: dict[str, Any], *, run_ids: dict[str, str], run_start_failed: bool
+    async def _record_start(
+        self, plan: dict[str, Any], reconciliation_id: str, start: str, run_ids: dict[str, str]
     ) -> None:
-        """Store one reconciliation of a table the plan found; a failure is logged and the loop goes on.
+        """Record what became of the start of the plan the reconcile saved; a failure is logged and the loop goes on.
 
-        ``run_ids`` links each operation the started child runs to its run id (empty when no child started).
-
-        The record points at the plan's policy by id and carries the plan's ``policy_name`` for
-        display.
+        Only a plan the reconcile recorded and that has operations has a start to record: ``started``
+        (``run_ids`` links each operation the started child runs to its run id), ``start_failed`` or
+        ``not_started``. It is keyed by the pass's reconciliation id, so a retried record is a repeat.
         """
-        if not plan["table_found"]:
+        if not plan["recorded"] or not plan["operations"]:
             return
         try:
             await workflow.execute_activity(
-                TableReconciliationActivity.RECORD_TABLE_RECONCILIATION,
-                {
-                    **record,
-                    "table_uuid": self._table_uuid,
-                    "dry_run": plan["dry_run"],
-                    "status": plan["status"],
-                    "skip_reason": plan["reason"],
-                    "checks": plan["checks"],
-                    "run_ids": run_ids,
-                    "run_start_failed": run_start_failed,
-                    "policy_id": plan["policy_id"],
-                    "policy_name": plan["policy_name"],
-                    "policy_version": plan["policy_version"],
-                    "policy_target": plan["policy_target"],
-                },
+                TableReconciliationActivity.RECORD_RECONCILIATION_START,
+                {"reconciliation_id": reconciliation_id, "start": start, "run_ids": run_ids},
                 start_to_close_timeout=_ACTIVITY_TIMEOUT,
                 retry_policy=_ACTIVITY_RETRY,
             )
         except ActivityError as error:
             if is_cancelled_exception(error):
                 raise asyncio.CancelledError from error
-            workflow.logger.error("recording reconciliation %s failed: %s", record["reconciliation_id"], error)
+            workflow.logger.error("recording the start of reconciliation %s failed: %s", reconciliation_id, error)
 
-    def _drop_unstarted_plan(self, manual: list[str] | None, reconciliation_id: str) -> None:
-        """Drop a plan with operations that is not started because the workflow is stopping, unrecorded."""
+    async def _drop_unstarted_plan(
+        self, plan: dict[str, Any], manual: list[str] | None, reconciliation_id: str
+    ) -> None:
+        """Drop a plan with operations that is not started because the workflow is stopping: record it not started."""
         self._consume_manual(manual, "the workflow is stopping")
-        workflow.logger.info("not recording reconciliation %s: the workflow is stopping", reconciliation_id)
+        workflow.logger.info("not starting reconciliation %s: the workflow is stopping", reconciliation_id)
+        await self._record_start(plan, reconciliation_id, "not_started", {})
 
     def _consume_manual(self, manual: list[str] | None, dropped_because: str | None) -> None:
         if manual is None or self._pending_manual is not manual:

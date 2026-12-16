@@ -39,11 +39,11 @@ from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_id
 from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_maintenance_activities import (
     ScriptedMaintenanceActivities,
 )
-from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_plan_activity import (
-    ScriptedPlanActivity,
+from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_reconcile_activity import (
+    ScriptedReconcileActivity,
 )
-from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_record_activity import (
-    ScriptedRecordActivity,
+from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_record_start_activity import (
+    ScriptedRecordStartActivity,
 )
 from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_runs_activities import (
     ScriptedRunsActivities,
@@ -77,7 +77,7 @@ def _planned(request: dict[str, Any]) -> dict[str, Any]:
         "operations": [{"operation": op, "content": {"operation": op}, "start_size": "S"} for op in operations],
         "dry_run": False,
         "table_found": True,
-        "checks": [],
+        "recorded": True,
         "priority": "P3",
         "attempt_deadline_seconds": 21600,
         "max_attempts": 3,
@@ -89,7 +89,7 @@ def _planned(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _run(scenario: Callable[[Any, ScriptedPlanActivity, list], Awaitable[None]]) -> None:
+def _run(scenario: Callable[[Any, ScriptedReconcileActivity, list], Awaitable[None]]) -> None:
     """Run ``scenario`` with the reconciliation, the real maintenance workflow and a hookable report activity.
 
     The scenario gets the client, the plan activity and a list it may put one hook in: the first
@@ -99,8 +99,8 @@ def _run(scenario: Callable[[Any, ScriptedPlanActivity, list], Awaitable[None]])
     async def go() -> None:
         async with await WorkflowEnvironment.start_time_skipping() as env:
             await register_table_search_attributes(env.client)
-            plans = ScriptedPlanActivity(_planned)
-            recorder = ScriptedRecordActivity()
+            plans = ScriptedReconcileActivity(_planned)
+            recorder = ScriptedRecordStartActivity(plans.saved)
             lookups = table_reconciliation_activities_with_fakes(client=env.client)
             maintenance = ScriptedMaintenanceActivities(env.client)
             maintenance.callbacks = {(COMPACTION, 1): [(1, True, None)], (EXPIRE, 1): [(1, True, None)]}
@@ -118,8 +118,8 @@ def _run(scenario: Callable[[Any, ScriptedPlanActivity, list], Awaitable[None]])
                 task_queue=TASK_QUEUE,
                 workflows=[TableReconciliationWorkflow, TableMaintenanceWorkflow],
                 activities=[
-                    plans.plan_table_maintenance,
-                    recorder.record_table_reconciliation,
+                    plans.reconcile_table,
+                    recorder.record_reconciliation_start,
                     lookups.get_workflow_running,
                     *ScriptedRunsActivities().all(),
                     *ScriptedIdActivities().all(),
@@ -139,7 +139,7 @@ def test_a_raise_delivered_while_the_run_reports_gives_the_manual_trigger_back()
     one, so it gives the trigger back and plans the manual run with its operations and priority.
     """
 
-    async def scenario(client: Any, plans: ScriptedPlanActivity, hooks: list) -> None:  # noqa: ANN401
+    async def scenario(client: Any, plans: ScriptedReconcileActivity, hooks: list) -> None:  # noqa: ANN401
         reconciliation = client.get_workflow_handle(WORKFLOW_ID)
 
         async def state() -> dict[str, Any]:

@@ -53,10 +53,10 @@ from context.table_maintenance.application.port.inbound.table_discovery_policy i
     ListTableDiscoveryPoliciesUseCaseInput,
 )
 from context.table_maintenance.application.port.inbound.table_maintenance_run import GetPlatformSettingsUseCaseInput
-from context.table_maintenance.application.service.table import PlanTableMaintenanceService
 from context.table_maintenance.application.service.table_maintenance_policy import (
     EnsureDefaultTableMaintenancePolicyService,
 )
+from context.table_maintenance.application.service.table_reconciliation import ReconcileTableService
 from tests.bootstrap.container.container_support import (
     NOW,
     fake_gateways,
@@ -192,8 +192,8 @@ def test_the_planner_is_given_the_cooldowns():
     )
 
     for use_cases, expected in ((built, cooldowns), (default, OperationCooldowns.platform_default())):
-        planner = use_cases.plan_table_maintenance
-        assert isinstance(planner, PlanTableMaintenanceService)
+        planner = use_cases.reconcile_table
+        assert isinstance(planner, ReconcileTableService)
         assert planner._cooldowns == expected  # noqa: SLF001
 
 
@@ -214,8 +214,8 @@ def test_the_planner_is_given_the_partition_selection():
     )
 
     for use_cases, expected in ((built, selection), (default, DEFAULT_PARTITION_SELECTION_SETTINGS)):
-        planner = use_cases.plan_table_maintenance
-        assert isinstance(planner, PlanTableMaintenanceService)
+        planner = use_cases.reconcile_table
+        assert isinstance(planner, ReconcileTableService)
         assert planner._partition_selection == expected  # noqa: SLF001
 
 

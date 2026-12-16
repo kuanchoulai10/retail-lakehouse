@@ -23,8 +23,8 @@ def build_activities(use_cases: UseCases, client: Client, settings: WorkerSettin
     """Build the activities; ``client`` is the worker's own, on the worker's loop."""
     return Activities(
         reconciliation=TableReconciliationActivities(
-            plan=use_cases.plan_table_maintenance,
-            record=use_cases.record_table_reconciliation,
+            reconcile=use_cases.reconcile_table,
+            record_start=use_cases.record_reconciliation_start,
             create_runs=use_cases.create_table_maintenance_runs,
             skip=use_cases.skip_table_maintenance_run,
             issue_reconciliation_id=use_cases.issue_table_reconciliation_id,

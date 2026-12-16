@@ -65,15 +65,6 @@ from context.table_maintenance.application.port.inbound.table.list_tables.output
 from context.table_maintenance.application.port.inbound.table.list_tables.use_case import (
     ListTablesUseCase,
 )
-from context.table_maintenance.application.port.inbound.table.plan_table_maintenance.input import (
-    PlanTableMaintenanceUseCaseInput,
-)
-from context.table_maintenance.application.port.inbound.table.plan_table_maintenance.output import (
-    PlanTableMaintenanceUseCaseOutput,
-)
-from context.table_maintenance.application.port.inbound.table.plan_table_maintenance.use_case import (
-    PlanTableMaintenanceUseCase,
-)
 from context.table_maintenance.application.port.inbound.table.process_table_hint.input import (
     ProcessTableHintUseCaseInput,
 )
@@ -142,9 +133,6 @@ __all__ = [
     "ListTablesUseCase",
     "ListTablesUseCaseInput",
     "ListTablesUseCaseOutput",
-    "PlanTableMaintenanceUseCase",
-    "PlanTableMaintenanceUseCaseInput",
-    "PlanTableMaintenanceUseCaseOutput",
     "ProcessTableHintUseCase",
     "ProcessTableHintUseCaseInput",
     "ProcessTableHintUseCaseOutput",

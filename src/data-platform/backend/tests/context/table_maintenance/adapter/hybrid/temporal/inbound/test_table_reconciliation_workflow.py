@@ -45,11 +45,11 @@ from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.register_ta
     register_table_search_attributes,
 )
 from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_id_activities import ScriptedIdActivities
-from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_plan_activity import (
-    ScriptedPlanActivity,
+from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_reconcile_activity import (
+    ScriptedReconcileActivity,
 )
-from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_record_activity import (
-    ScriptedRecordActivity,
+from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_record_start_activity import (
+    ScriptedRecordStartActivity,
 )
 from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.scripted_runs_activities import (
     ScriptedRunsActivities,
@@ -91,15 +91,6 @@ TRIGGER_KEY = SearchAttributeKey.for_keyword("MaintenanceTrigger")
 CLOSING_BOUND = TableMaintenanceActivityPolicy().worst_case()
 
 
-def _check(operation: str, reason: str = "drifted") -> dict[str, Any]:
-    return {
-        "operation": operation,
-        "reason": reason,
-        "measurements": [],
-        "next_eligible_at": None,
-    }
-
-
 NIGHTLY_POLICY_ID = "mp-00000000000000000000000004"
 POLICY = {
     "policy_id": NIGHTLY_POLICY_ID,
@@ -122,15 +113,15 @@ def _planned(*operations: str, interval: int = 3600, debounce: int | None = 300)
         "operations": [{"operation": op, "content": {"operation": op}, "start_size": "S"} for op in operations],
         "dry_run": False,
         "table_found": True,
-        "checks": [_check(op) for op in operations],
+        "recorded": True,
         "priority": "P3",
         **POLICY,
         **RUN_SETTINGS,
     }
 
 
-def _dry_run(*due: str) -> dict[str, Any]:
-    return {**_planned(), "dry_run": True, "checks": [_check(op) for op in due]}
+def _dry_run() -> dict[str, Any]:
+    return {**_planned(), "dry_run": True}
 
 
 def _skip(reason: str, interval: int = 3600, *, table_found: bool = True, debounce: int | None = 300) -> dict[str, Any]:
@@ -143,11 +134,16 @@ def _skip(reason: str, interval: int = 3600, *, table_found: bool = True, deboun
         "operations": [],
         "dry_run": False,
         "table_found": table_found,
-        "checks": [],
+        "recorded": table_found,
         "priority": "P3",
         **(POLICY if table_found else NO_POLICY),
         **RUN_SETTINGS,
     }
+
+
+def _starts(h: Harness) -> list[tuple[str, dict[str, str]]]:
+    """Return the plan start and the run ids of each reconciliation recorded complete, in order."""
+    return [(r["plan_start"], r["run_ids"]) for r in h.recorded()]
 
 
 def _within_a_second(gap: timedelta, seconds: int) -> bool:
@@ -161,8 +157,8 @@ class Harness:
 
     env: WorkflowEnvironment
     client: Client
-    plans: ScriptedPlanActivity
-    recorder: ScriptedRecordActivity
+    plans: ScriptedReconcileActivity
+    recorder: ScriptedRecordStartActivity
     runs: ScriptedRunsActivities
     unsignalled: dict[str, bool]
     ids: ScriptedIdActivities
@@ -245,11 +241,19 @@ class Harness:
 
         return await eventually(probe, lambda r: len(r) >= count)
 
+    def recorded(self) -> list[dict[str, Any]]:
+        """Return the saved reconciliations whose plan start is no longer pending, in the order they were saved.
+
+        A reconciliation that planned nothing is complete when the reconcile saves it; one with
+        operations once the workflow records what became of its start.
+        """
+        return [dict(r) for r in self.plans.saved.values() if r["plan_start"] != "pending"]
+
     async def records(self, count: int) -> list[dict[str, Any]]:
-        """Wait until at least the given number of reconciliations were recorded and return them."""
+        """Wait until at least the given number of reconciliations were recorded complete and return them."""
 
         async def probe() -> list[dict[str, Any]]:
-            return list(self.recorder.records)
+            return self.recorded()
 
         return await eventually(probe, lambda r: len(r) >= count)
 
@@ -367,8 +371,8 @@ def _run(
     async def go() -> None:
         async with await WorkflowEnvironment.start_time_skipping() as env:
             await register_table_search_attributes(env.client)
-            plans = ScriptedPlanActivity(script)
-            recorder = ScriptedRecordActivity()
+            plans = ScriptedReconcileActivity(script)
+            recorder = ScriptedRecordStartActivity(plans.saved)
             runs = ScriptedRunsActivities()
             ids = ScriptedIdActivities()
             lookups = table_reconciliation_activities_with_fakes(client=env.client)
@@ -385,8 +389,8 @@ def _run(
                 task_queue=TASK_QUEUE,
                 workflows=[TableReconciliationWorkflow, TableMaintenanceStubWorkflow],
                 activities=[
-                    plans.plan_table_maintenance,
-                    recorder.record_table_reconciliation,
+                    plans.reconcile_table,
+                    recorder.record_reconciliation_start,
                     lookup or look_up,
                     *runs.all(),
                     *ids.all(),
@@ -478,7 +482,7 @@ def test_second_run_for_the_table_is_refused_while_one_runs():
         record = (await h.records(1))[0]
         assert (await h.settle())["in_flight_run_ids"] is None
         assert record["run_ids"] == {}
-        assert record["run_start_failed"] is True
+        assert record["plan_start"] == "start_failed"
         started_with = await h.client.get_workflow_handle(CHILD_ID).query("started_with")
         assert started_with["run_ids"] == [OTHER_RUN_ID]
 
@@ -498,7 +502,7 @@ def test_next_run_reuses_the_id_after_the_first_closed():
         assert await h.child_status(second) == WorkflowExecutionStatus.RUNNING
         assert (await h.child(second))["run_ids"] == second
         records = await h.records(2)
-        assert [r["run_start_failed"] for r in records[:2]] == [False, False]
+        assert [r["plan_start"] for r in records[:2]] == ["started", "started"]
 
     _run(scenario, script=lambda _: {**_planned(COMPACTION), "stub_lingers_seconds": 1})
 
@@ -820,7 +824,7 @@ def test_skip_unmanaged_ends_workflow():
         await h.start()
         await h.ended()
         assert len(h.plans.requests) == 1
-        [record] = h.recorder.records
+        [record] = h.recorded()
         assert record["status"] == "skip"
         assert record["skip_reason"] == "unmanaged"
         assert record["wake_reasons"] == {"table_managed": 1}
@@ -857,7 +861,7 @@ def test_unmanaged_reason_ends_workflow_after_in_flight_run():
         await h.complete_child(run_ids)
         await h.ended()
         assert len(h.plans.requests) == 2
-        assert h.recorder.records[-1]["skip_reason"] == "unmanaged"
+        assert h.recorded()[-1]["skip_reason"] == "unmanaged"
 
     _run(scenario, script=script)
 
@@ -898,7 +902,7 @@ def test_plan_failure_does_not_fail_workflow():
         assert _within_a_second(due - datetime.fromisoformat(failed["now"]), 3600)
         assert await h.status() == WorkflowExecutionStatus.RUNNING
         assert state["wake_reasons"] == {}
-        assert h.recorder.records == []
+        assert h.recorded() == []
         await h.signal(TableReconciliationSignal.POLICY_CHANGED)
         await h.plan_count(2)
         await h.in_flight()
@@ -942,7 +946,7 @@ def test_in_flight_run_is_given_up_only_after_the_child_worst_case():
         await h.plan_count(2)
         await eventually(h.state, lambda s: s["in_flight_run_ids"] not in (None, first) and not s["planning"])
         # The cancelled child reports back, so the next plan wakes on its finish, not on schedule.
-        assert [r["wake_reasons"] for r in h.recorder.records] == [{"table_managed": 1}, {"previous_run_finished": 1}]
+        assert [r["wake_reasons"] for r in h.recorded()] == [{"table_managed": 1}, {"previous_run_finished": 1}]
 
     _run(scenario, script=lambda _: _planned(COMPACTION, EXPIRE, interval=10**6))
 
@@ -980,7 +984,7 @@ def test_give_up_waits_for_a_cancelled_child_that_is_still_running():
         await h.complete_child(first)
         await h.plan_count(2)
         await eventually(h.state, lambda s: s["in_flight_run_ids"] not in (None, first) and not s["planning"])
-        assert [r["wake_reasons"] for r in h.recorder.records] == [{"table_managed": 1}, {"previous_run_finished": 1}]
+        assert [r["wake_reasons"] for r in h.recorded()] == [{"table_managed": 1}, {"previous_run_finished": 1}]
 
     _run(scenario, script=lambda _: plan)
 
@@ -1038,7 +1042,7 @@ def test_unmanaged_plan_with_wake_during_activity_replans():
 
 
 def test_stop_during_plan_starts_no_child():
-    """A stop that arrives while planning starts no child run."""
+    """A stop that arrives while planning starts no child run, and the plan is recorded not started."""
 
     async def scenario(h: Harness) -> None:
         h.plans.gate = asyncio.Event()
@@ -1049,7 +1053,8 @@ def test_stop_during_plan_starts_no_child():
         h.plans.gate.set()
         await h.ended()
         assert len(h.plans.requests) == 1
-        assert h.recorder.records == []
+        assert await h.started_children() == {}
+        assert _starts(h) == [("not_started", {})]
 
     _run(scenario, script=lambda _: _planned(COMPACTION))
 
@@ -1109,7 +1114,7 @@ def test_child_start_failure_keeps_workflow_alive(monkeypatch: pytest.MonkeyPatc
 
 
 def test_timer_wake_records_schedule():
-    """A plan the timer woke is recorded with the schedule reason, the plan's time and its checks."""
+    """A plan the timer woke is saved with the schedule reason, the plan's time and its policy, nothing to start."""
 
     async def scenario(h: Harness) -> None:
         await h.start(start_signal=None)
@@ -1123,15 +1128,16 @@ def test_timer_wake_records_schedule():
         assert record["dry_run"] is False
         assert record["status"] == "planned"
         assert record["skip_reason"] is None
-        assert record["checks"] == [_check(COMPACTION, "at_desired_state")]
         assert record["run_ids"] == {}
-        assert record["run_start_failed"] is False
+        assert record["plan_start"] == "nothing_to_start"
+        assert plan["reconciliation_id"] == record["reconciliation_id"]
+        assert h.recorder.starts == []
         assert record["policy_id"] == NIGHTLY_POLICY_ID
         assert record["policy_name"] == "nightly"
         assert record["policy_version"] == 4
         assert record["policy_target"] == {"type": "catalog", "path": ["prod"]}
 
-    _run(scenario, script=lambda _: {**_planned(), "checks": [_check(COMPACTION, "at_desired_state")]})
+    _run(scenario, script=lambda _: _planned())
 
 
 def test_three_catalog_commits_during_a_run_are_recorded_after_it_finishes():
@@ -1149,7 +1155,7 @@ def test_three_catalog_commits_during_a_run_are_recorded_after_it_finishes():
             await h.signal(TableReconciliationSignal.TABLE_UPDATED)
         state = await h.settle()
         assert (state["pending_commits"], state["wake_reasons"]) == (3, {})
-        assert len(h.recorder.records) == 1
+        assert len(h.recorded()) == 1
         await h.complete_child(run_ids)
         second = (await h.records(2))[1]
         assert second["wake_reasons"] == {"catalog_commit": 3, "previous_run_finished": 1}
@@ -1184,11 +1190,11 @@ def test_dry_run_plan_starts_nothing_and_records():
         state = await h.settle()
         assert state["in_flight_run_ids"] is None
         assert record["dry_run"] is True
-        assert record["checks"] == [_check(COMPACTION)]
         assert record["run_ids"] == {}
-        assert record["run_start_failed"] is False
+        assert record["plan_start"] == "nothing_to_start"
+        assert h.recorder.starts == []
 
-    _run(scenario, script=lambda _: _dry_run(COMPACTION))
+    _run(scenario, script=lambda _: _dry_run())
 
 
 def test_failed_child_start_records_start_failed(monkeypatch: pytest.MonkeyPatch):
@@ -1205,8 +1211,10 @@ def test_failed_child_start_records_start_failed(monkeypatch: pytest.MonkeyPatch
         record = (await h.records(1))[0]
         assert (await h.settle())["in_flight_run_ids"] is None
         assert record["run_ids"] == {}
-        assert record["run_start_failed"] is True
-        assert record["checks"] == [_check(COMPACTION)]
+        assert record["plan_start"] == "start_failed"
+        assert h.recorder.starts == [
+            {"reconciliation_id": record["reconciliation_id"], "start": "start_failed", "run_ids": {}}
+        ]
 
     _run(scenario, script=lambda _: _planned(COMPACTION), runner=UnsandboxedWorkflowRunner())
 
@@ -1218,7 +1226,8 @@ def test_missing_table_records_nothing():
         await h.start()
         await h.ended()
         assert len(h.plans.requests) == 1
-        assert h.recorder.records == []
+        assert h.plans.saved == {}
+        assert h.recorder.starts == []
 
     _run(scenario, script=lambda _: _skip("dropped", table_found=False))
 
@@ -1247,7 +1256,7 @@ def test_wake_reasons_survive_continue_as_new():
 
 
 def test_failed_record_does_not_stop_the_loop():
-    """A record that fails is logged; the run still starts and the next reconciliation is recorded."""
+    """A record of the start that fails is logged; the run still starts and the next reconciliation is recorded."""
     answers = [_planned(COMPACTION), _planned()]
 
     async def scenario(h: Harness) -> None:
@@ -1255,7 +1264,7 @@ def test_failed_record_does_not_stop_the_loop():
         await h.start()
         run_ids = await h.in_flight()
         await h.settle()
-        assert h.recorder.records == []
+        assert [r["plan_start"] for r in h.plans.saved.values()] == ["pending"]
         assert await h.status() == WorkflowExecutionStatus.RUNNING
         await h.complete_child(run_ids)
         record = (await h.records(1))[0]
@@ -1302,7 +1311,7 @@ def test_given_up_run_before_the_plan_timer_is_not_recorded_as_schedule():
         # The child's report during the grace ends the same run: no second count, no extra plan.
         await h.settle()
         assert len(h.plans.requests) == 2
-        assert len(h.recorder.records) == 2
+        assert len(h.recorded()) == 2
 
     _run(scenario, script=lambda _: answers.pop(0) if answers else _planned(interval=10**6))
 
@@ -1368,7 +1377,7 @@ def test_a_discovery_scan_checks_nothing():
         state = await h.settle()
         assert state["wake_reasons"] == {}
         assert len(h.plans.requests) == 1
-        assert len(h.recorder.records) == 1
+        assert len(h.recorded()) == 1
 
     _run(scenario, script=lambda _: _planned())
 
@@ -1715,7 +1724,7 @@ def test_the_plans_runs_are_created_at_once_before_the_child_starts():
         commands = await _commands(h)
         assert commands.index("create_maintenance_runs") < commands.index("start_child")
         assert record["run_ids"] == {COMPACTION: run_ids[0], EXPIRE: run_ids[1]}
-        assert record["run_start_failed"] is False
+        assert record["plan_start"] == "started"
         assert h.runs.skips == []
 
     _run(scenario, script=lambda _: _planned_with_parameters())
@@ -1741,14 +1750,14 @@ def test_a_failed_create_starts_no_child_and_links_no_run():
         record = (await h.records(1))[0]
         state = await h.settle()
         assert record["run_ids"] == {}
-        assert record["run_start_failed"] is True
+        assert record["plan_start"] == "start_failed"
         assert state["in_flight_run_ids"] is None
         assert await h.started_children() == {}
         assert h.runs.skips == []
         assert await h.scheduled_activities() == [
-            "plan_table_maintenance",
+            "reconcile_table",
             "create_maintenance_runs",
-            "record_table_reconciliation",
+            "record_reconciliation_start",
         ]
 
     _run(scenario, script=lambda _: _planned(COMPACTION, EXPIRE))
@@ -1782,12 +1791,12 @@ def test_a_child_that_cannot_start_skips_the_runs_created_for_it(monkeypatch: py
         created = [run["run_id"] for run in h.runs.created[0]["runs"]]
         assert len(created) == 2
         assert [(s["run_ids"], s["reason"]) for s in h.runs.skips] == [(created, START_FAILED)]
-        assert (record["run_ids"], record["run_start_failed"]) == ({}, True)
+        assert (record["run_ids"], record["plan_start"]) == ({}, "start_failed")
         assert await h.scheduled_activities() == [
-            "plan_table_maintenance",
+            "reconcile_table",
             "create_maintenance_runs",
             "skip_maintenance_runs",
-            "record_table_reconciliation",
+            "record_reconciliation_start",
         ]
 
     _run(scenario, script=lambda _: _planned(COMPACTION, EXPIRE), runner=UnsandboxedWorkflowRunner())
@@ -1807,7 +1816,7 @@ def test_a_failed_skip_after_a_refused_start_is_logged_and_the_record_still_writ
         await h.start()
         record = (await h.records(1))[0]
         assert len(h.runs.skips) == 1
-        assert (record["run_ids"], record["run_start_failed"]) == ({}, True)
+        assert (record["run_ids"], record["plan_start"]) == ({}, "start_failed")
 
     _run(scenario, script=lambda _: _planned(COMPACTION), runner=UnsandboxedWorkflowRunner())
 
@@ -1838,20 +1847,20 @@ def test_unstarted_run_releases_nothing(monkeypatch: pytest.MonkeyPatch):
     async def scenario(h: Harness) -> None:
         await h.start()
         record = (await h.records(1))[0]
-        assert record["run_start_failed"] is True
+        assert record["plan_start"] == "start_failed"
         await h.settle()
         assert await h.scheduled_activities() == [
-            "plan_table_maintenance",
+            "reconcile_table",
             "create_maintenance_runs",
             "skip_maintenance_runs",
-            "record_table_reconciliation",
+            "record_reconciliation_start",
         ]
 
     _run(scenario, script=lambda _: _planned(COMPACTION), runner=UnsandboxedWorkflowRunner())
 
 
 def test_stop_during_plan_releases_nothing():
-    """A plan not started because the workflow is stopping is neither recorded nor handed back."""
+    """A plan not started because the workflow is stopping creates and starts nothing: only its start is recorded."""
 
     async def scenario(h: Harness) -> None:
         h.plans.gate = asyncio.Event()
@@ -1861,7 +1870,7 @@ def test_stop_during_plan_releases_nothing():
         await eventually(h.state, lambda s: s["stopping"])
         h.plans.gate.set()
         await h.ended()
-        assert await h.scheduled_activities() == ["plan_table_maintenance"]
+        assert await h.scheduled_activities() == ["reconcile_table", "record_reconciliation_start"]
 
     _run(scenario, script=lambda _: _planned(COMPACTION))
 
@@ -1959,7 +1968,7 @@ def test_manual_trigger_whose_raise_the_run_left_unapplied_is_planned_after_it()
         assert (plan["manual_operations"], plan["manual_priority"]) == ([EXPIRE], "P0")
         second = (await h.records(2))[1]
         assert second["wake_reasons"] == {"manual_run": 1, "previous_run_finished": 1}
-        assert second["run_start_failed"] is False
+        assert second["plan_start"] == "started"
         run = await eventually(h.state, lambda s: s["in_flight_run_ids"] not in (None, first))
         assert run["raised_manual"] is None
         assert (await h.child(run["in_flight_run_ids"]))["trigger"] == "manual"
@@ -2018,11 +2027,11 @@ def test_next_run_waits_for_the_reporting_run_to_close():
         await h.complete_child(first)
         await h.plan_count(2)
         state = await h.state()
-        assert (state["closing_workflow_id"], len(h.recorder.records)) == (CHILD_ID, 1)
+        assert (state["closing_workflow_id"], len(h.recorded())) == (CHILD_ID, 1)
         await h.env.sleep(LINGERS + timedelta(seconds=30))
         second = await eventually(h.state, lambda s: s["in_flight_run_ids"] not in (None, first))
         records = await h.records(2)
-        assert [r["run_start_failed"] for r in records[:2]] == [False, False]
+        assert [r["plan_start"] for r in records[:2]] == ["started", "started"]
         assert (await h.child(second["in_flight_run_ids"]))["run_ids"] == second["in_flight_run_ids"]
         assert second["closing_workflow_id"] is None
 
@@ -2030,7 +2039,7 @@ def test_next_run_waits_for_the_reporting_run_to_close():
 
 
 def test_stop_while_the_last_run_closes_starts_nothing():
-    """A stop that arrives while the next run waits for the last one to close starts no run and records nothing."""
+    """A stop that arrives while the next run waits for the last one to close starts no run: recorded not started."""
 
     async def scenario(h: Harness) -> None:
         await h.start()
@@ -2042,7 +2051,7 @@ def test_stop_while_the_last_run_closes_starts_nothing():
         await eventually(h.state, lambda s: s["stopping"])
         await h.env.sleep(LINGERS + timedelta(seconds=30))
         await h.ended()
-        assert len(h.recorder.records) == 1
+        assert [r["plan_start"] for r in h.recorded()] == ["started", "not_started"]
         assert tuple(first) in await h.started_children()
         assert len(await h.started_children()) == 1
 
@@ -2070,7 +2079,7 @@ def test_refused_start_keeps_the_manual_trigger_pending():
         )
         await h.start(start_signal=TableReconciliationSignal.TRIGGER_NOW)
         record = (await h.records(1))[0]
-        assert record["run_start_failed"] is True
+        assert record["plan_start"] == "start_failed"
         state = await h.settle()
         assert state["pending_manual"] == []
         assert len(h.plans.requests) == 1
@@ -2087,7 +2096,7 @@ def test_next_run_after_a_run_that_never_closes_is_refused():
         await h.complete_child(first)
         await h.env.sleep(CLOSING_BOUND + timedelta(minutes=1))
         record = (await h.records(2))[1]
-        assert record["run_start_failed"] is True
+        assert record["plan_start"] == "start_failed"
         assert (await h.settle())["closing_workflow_id"] is None
 
     _run(scenario, script=lambda _: {**_planned(COMPACTION), "stub_lingers_seconds": 7200})
@@ -2114,12 +2123,12 @@ def test_carried_closing_run_is_waited_for_before_the_next_start():
         )
         await h.start(closing_workflow_id=CHILD_ID)
         await h.env.sleep(timedelta(minutes=1))
-        assert h.recorder.records == []
+        assert h.recorded() == []
         assert (await h.state())["closing_workflow_id"] == CHILD_ID
         await h.client.get_workflow_handle(CHILD_ID).signal("complete")
         await h.env.sleep(timedelta(seconds=30))
         record = (await h.records(1))[0]
-        assert record["run_start_failed"] is False
+        assert record["plan_start"] == "started"
 
     _run(scenario, script=lambda _: _planned(COMPACTION))
 
@@ -2205,10 +2214,10 @@ def test_carried_closing_run_still_open_past_the_bound_is_started_anyway():
         )
         await h.start(closing_workflow_id=CHILD_ID)
         await h.env.sleep(CLOSING_BOUND - timedelta(minutes=1))
-        assert h.recorder.records == []
+        assert h.recorded() == []
         await h.env.sleep(timedelta(minutes=2))
         record = (await h.records(1))[0]
-        assert record["run_start_failed"] is True
+        assert record["plan_start"] == "start_failed"
         assert (await h.settle())["closing_workflow_id"] is None
         assert (await h.client.get_workflow_handle(CHILD_ID).query("started_with"))["run_ids"] == [OTHER_RUN_ID]
 
@@ -2359,7 +2368,7 @@ def test_commits_inside_the_window_make_one_check():
         assert (joined["pending_commits"], joined["wake_reasons"]) == (3, {})
         await h.env.sleep(timedelta(seconds=170))
         await h.settle()
-        assert len(h.recorder.records) == 1
+        assert len(h.recorded()) == 1
         await h.env.sleep(timedelta(seconds=20))
         second = (await h.records(2))[1]
         assert second["wake_reasons"] == {"catalog_commit": 3}
@@ -2410,7 +2419,7 @@ def test_thirty_commits_in_one_window_record_thirty():
         second = (await h.records(2))[1]
         assert second["wake_reasons"] == {"catalog_commit": 30}
         await h.settle()
-        assert len(h.recorder.records) == 2
+        assert len(h.recorded()) == 2
 
     _run(scenario, script=lambda _: _planned())
 
@@ -2429,7 +2438,7 @@ def test_commits_are_ignored_without_catalog_commit():
         await h.env.sleep(timedelta(seconds=3000))
         assert (await h.settle())["wake_reasons"] == {}
         assert len(h.plans.requests) == 1
-        assert len(h.recorder.records) == 1
+        assert len(h.recorded()) == 1
 
     _run(scenario, script=lambda _: _planned(debounce=None))
 
@@ -2468,7 +2477,7 @@ def test_another_check_takes_the_open_window():
         await h.env.sleep(timedelta(seconds=400))
         await h.settle()
         assert len(h.plans.requests) == 2
-        assert len(h.recorder.records) == 2
+        assert len(h.recorded()) == 2
 
     _run(scenario, script=lambda _: _planned())
 
@@ -2647,7 +2656,7 @@ def test_a_plan_of_three_operations_starts_one_child_with_three_runs():
         assert (await h.child(run_ids))["run_ids"] == run_ids
         [record] = await h.records(1)
         assert record["run_ids"] == dict(zip((COMPACTION, EXPIRE, ORPHANS), run_ids, strict=True))
-        assert record["run_start_failed"] is False
+        assert record["plan_start"] == "started"
 
     _run(scenario, script=lambda _: _planned(COMPACTION, EXPIRE, ORPHANS))
 
@@ -2722,14 +2731,14 @@ def test_a_child_that_did_not_start_links_no_run():
         )
         await h.start()
         [record] = await h.records(1)
-        assert (record["run_ids"], record["run_start_failed"]) == ({}, True)
+        assert (record["run_ids"], record["plan_start"]) == ({}, "start_failed")
         assert (await h.settle())["in_flight_run_ids"] is None
 
     _run(scenario, script=lambda _: _planned(COMPACTION, EXPIRE))
 
 
 def test_a_stop_during_the_create_skips_the_created_runs_and_starts_no_child():
-    """A stop that arrives while the plan's runs are created starts no child, skips those runs and records nothing."""
+    """A stop that arrives while the plan's runs are created starts no child, skips those runs: not started."""
 
     async def scenario(h: Harness) -> None:
         async def creates() -> int:
@@ -2747,7 +2756,7 @@ def test_a_stop_during_the_create_skips_the_created_runs_and_starts_no_child():
             (run_ids, "the reconciliation stopped before the table's maintenance workflow started")
         ]
         assert await h.started_children() == {}
-        assert h.recorder.records == []
+        assert _starts(h) == [("not_started", {})]
 
     _run(scenario, script=lambda _: _planned(COMPACTION))
 
@@ -2781,7 +2790,7 @@ def test_a_manual_trigger_sent_while_the_reconciliation_id_is_issued_is_planned_
 
 
 def test_a_stop_while_the_run_ids_are_issued_creates_no_run():
-    """A stop that arrives while the plan's run ids are issued creates no run, starts no child and records nothing."""
+    """A stop that arrives while the plan's run ids are issued creates no run and starts no child: not started."""
 
     async def scenario(h: Harness) -> None:
         h.ids.run_ids_gate = asyncio.Event()
@@ -2794,7 +2803,7 @@ def test_a_stop_while_the_run_ids_are_issued_creates_no_run():
         assert h.runs.created == []
         assert h.runs.skips == []
         assert await h.started_children() == {}
-        assert h.recorder.records == []
+        assert _starts(h) == [("not_started", {})]
 
     _run(scenario, script=lambda _: _planned(COMPACTION))
 
@@ -2812,3 +2821,92 @@ def test_a_cancel_while_an_id_is_issued_cancels_the_workflow():
         assert (await handle.describe()).status == WorkflowExecutionStatus.CANCELED
 
     _run(scenario)
+
+
+# --- the reconcile saves the reconciliation; the workflow records only what became of its start ---
+
+
+def test_the_reconcile_request_carries_the_pass_id_and_its_wake_reasons():
+    """Each pass sends reconcile_table its issued reconciliation id, its time and the reasons that woke it."""
+
+    async def scenario(h: Harness) -> None:
+        await h.start()
+        await h.in_flight()
+        [request] = await h.plan_count(1)
+        assert request["reconciliation_id"] == h.ids.reconciliation_ids[0]
+        assert request["wake_reasons"] == {"table_managed": 1}
+        assert request["table_uuid"] == UUID
+        assert "now" in request
+
+    _run(scenario, script=lambda _: _planned(COMPACTION))
+
+
+def test_a_plan_dropped_while_stopping_is_recorded_not_started():
+    """A plan with operations given up because the workflow is stopping records its start as not started."""
+
+    async def scenario(h: Harness) -> None:
+        h.plans.gate = asyncio.Event()
+        await h.start()
+        [request] = await h.plan_count(1)
+        await h.signal(TableReconciliationSignal.STOP)
+        await eventually(h.state, lambda s: s["stopping"])
+        h.plans.gate.set()
+        await h.ended()
+        assert h.recorder.starts == [
+            {"reconciliation_id": request["reconciliation_id"], "start": "not_started", "run_ids": {}}
+        ]
+
+    _run(scenario, script=lambda _: _planned(COMPACTION))
+
+
+def test_a_started_plan_records_its_run_ids():
+    """A plan whose child started records its start as started, with the run of each planned operation."""
+
+    async def scenario(h: Harness) -> None:
+        await h.start()
+        run_ids = await h.in_flight()
+        [request] = await h.plan_count(1)
+        await h.records(1)
+        assert h.recorder.starts == [
+            {
+                "reconciliation_id": request["reconciliation_id"],
+                "start": "started",
+                "run_ids": {COMPACTION: run_ids[0], EXPIRE: run_ids[1]},
+            }
+        ]
+
+    _run(scenario, script=lambda _: _planned(COMPACTION, EXPIRE))
+
+
+def test_a_refused_start_records_start_failed():
+    """A plan whose runs could not be created records its start as start failed, with no run."""
+
+    async def scenario(h: Harness) -> None:
+        h.runs.create_failures = 1
+        await h.start()
+        [request] = await h.plan_count(1)
+        [record] = await h.records(1)
+        assert record["reconciliation_id"] == request["reconciliation_id"]
+        assert h.recorder.starts == [
+            {"reconciliation_id": request["reconciliation_id"], "start": "start_failed", "run_ids": {}}
+        ]
+
+    _run(scenario, script=lambda _: _planned(COMPACTION))
+
+
+def test_a_plan_with_nothing_to_start_records_no_start():
+    """A plan of no operation, a dry run and a skip leave no start to record."""
+    answers = [_planned(), _dry_run(), _skip("unmanaged")]
+
+    async def scenario(h: Harness) -> None:
+        await h.start()
+        await h.plan_count(1)
+        await h.signal(TableReconciliationSignal.RECONCILE_NOW)
+        await h.plan_count(2)
+        await h.signal(TableReconciliationSignal.RECONCILE_NOW)
+        await h.ended()
+        assert len(h.plans.requests) == 3
+        assert h.recorder.starts == []
+        assert [r["plan_start"] for r in h.recorded()] == ["nothing_to_start"] * 3
+
+    _run(scenario, script=lambda _: answers.pop(0))

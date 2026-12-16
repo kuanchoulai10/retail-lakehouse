@@ -20,7 +20,7 @@ from context.table_maintenance.application.port.inbound.table_maintenance_run im
     SubmitMaintenanceOperationUseCaseInput,
 )
 from context.table_maintenance.application.port.inbound.table_reconciliation import (
-    RecordTableReconciliationUseCaseInput,
+    RecordReconciliationStartUseCaseInput,
 )
 from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.table_maintenance_activities_with_fakes import (  # noqa: E501
     table_maintenance_activities_with_fakes,
@@ -32,8 +32,8 @@ from tests.context.table_maintenance.adapter.hybrid.temporal.inbound.use_case_fa
     GOLD_POLICY_ID,
     FakeCreateRuns,
     FakeDelete,
-    FakeRecordReconciliation,
     FakeRecordResult,
+    FakeRecordStart,
     FakeStatus,
     FakeSubmit,
 )
@@ -144,45 +144,10 @@ WORKFLOW_RECORD_RESULT_REQUEST = {
     "now": NOW,
 }
 
-WORKFLOW_CHECKS = [
-    {
-        "operation": "rewrite_data_files",
-        "reason": "drifted",
-        "measurements": [
-            {
-                "key": "small_files",
-                "observed": 40,
-                "unit": "count",
-                "threshold": 10,
-                "comparison": ">=",
-                "met": True,
-            }
-        ],
-        "next_eligible_at": None,
-    },
-    {
-        "operation": "expire_snapshots",
-        "reason": "in_run_cooldown",
-        "measurements": [],
-        "next_eligible_at": "2026-10-24T07:00:00+00:00",
-    },
-]
-
-WORKFLOW_RECORD_RECONCILIATION_REQUEST = {
+WORKFLOW_RECORD_START_REQUEST = {
     "reconciliation_id": REC_1,
-    "reconciled_at": NOW,
-    "wake_reasons": {"catalog_commit": 3},
-    "table_uuid": "u1",
-    "dry_run": False,
-    "status": "planned",
-    "skip_reason": None,
-    "checks": WORKFLOW_CHECKS,
+    "start": "started",
     "run_ids": {"rewrite_data_files": RUN_1},
-    "run_start_failed": False,
-    "policy_id": GOLD_POLICY_ID,
-    "policy_name": "gold",
-    "policy_version": 3,
-    "policy_target": {"type": "namespace", "path": ["iceberg", "sales"]},
 }
 
 
@@ -375,35 +340,22 @@ def test_record_result_activity_hands_the_use_case_the_input_built_from_the_payl
     ]
 
 
-def test_record_reconciliation_input_is_built_from_the_payload_the_reconciliation_workflow_sends():
-    """The record input reads the workflow's payload: the plan's checks stay dicts, with lists inside."""
-    built = RecordTableReconciliationUseCaseInput.from_primitives(WORKFLOW_RECORD_RECONCILIATION_REQUEST)
+def test_record_start_input_is_built_from_the_payload_the_reconciliation_workflow_sends():
+    """The record start input reads the workflow's payload: the start and each operation's run id."""
+    built = RecordReconciliationStartUseCaseInput.from_primitives(WORKFLOW_RECORD_START_REQUEST)
 
-    assert built == RecordTableReconciliationUseCaseInput(
-        reconciliation_id=REC_1,
-        table_uuid="u1",
-        reconciled_at=NOW_DT,
-        wake_reasons={"catalog_commit": 3},
-        dry_run=False,
-        status="planned",
-        skip_reason=None,
-        checks=tuple(WORKFLOW_CHECKS),
-        run_ids={"rewrite_data_files": RUN_1},
-        run_start_failed=False,
-        policy_id=GOLD_POLICY_ID,
-        policy_name="gold",
-        policy_version=3,
-        policy_target={"type": "namespace", "path": ["iceberg", "sales"]},
+    assert built == RecordReconciliationStartUseCaseInput(
+        reconciliation_id=REC_1, start="started", run_ids={"rewrite_data_files": RUN_1}
     )
 
 
-def test_record_reconciliation_activity_hands_the_use_case_the_input_built_from_the_payload():
-    """The record reconciliation activity builds its input with from_primitives."""
-    record = FakeRecordReconciliation()
-    activities = table_reconciliation_activities_with_fakes(record=record)
+def test_record_start_activity_hands_the_use_case_the_input_built_from_the_payload():
+    """The record start activity builds its input with from_primitives and ignores a key a newer workflow adds."""
+    record_start = FakeRecordStart()
+    activities = table_reconciliation_activities_with_fakes(record_start=record_start)
 
-    activities.record_table_reconciliation(dict(WORKFLOW_RECORD_RECONCILIATION_REQUEST))
+    activities.record_reconciliation_start({**WORKFLOW_RECORD_START_REQUEST, "attempt": 2})
 
-    assert record.requests == [
-        RecordTableReconciliationUseCaseInput.from_primitives(WORKFLOW_RECORD_RECONCILIATION_REQUEST)
+    assert record_start.requests == [
+        RecordReconciliationStartUseCaseInput.from_primitives(WORKFLOW_RECORD_START_REQUEST)
     ]
