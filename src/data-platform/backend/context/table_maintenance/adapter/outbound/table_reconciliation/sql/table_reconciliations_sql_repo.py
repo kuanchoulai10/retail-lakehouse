@@ -31,6 +31,9 @@ if TYPE_CHECKING:
     )
 
 
+_REPLACEABLE = (PlanStart.PENDING.value, PlanStart.NOTHING_TO_START.value)
+
+
 class TableReconciliationsSqlRepo(TableReconciliationsRepo):
     """Store TableReconciliation aggregates in a SQL database.
 
@@ -52,13 +55,16 @@ class TableReconciliationsSqlRepo(TableReconciliationsRepo):
         return entity
 
     def save(self, reconciliation: TableReconciliation) -> None:
-        """Insert the reconciliation, or replace the stored one with its id while that one's start is pending."""
+        """Insert the reconciliation, or replace the stored one with its id while no start is recorded on it.
+
+        The stored one is replaceable while its plan start is ``pending`` or ``nothing_to_start``.
+        """
         values = TableReconciliationRowMapper.to_values(reconciliation)
         try:
             with self._engine.begin() as conn:
                 replaced = conn.execute(
                     update(t)
-                    .where(t.c.id == reconciliation.id.value, t.c.plan_start == PlanStart.PENDING.value)
+                    .where(t.c.id == reconciliation.id.value, t.c.plan_start.in_(_REPLACEABLE))
                     .values(**values)
                 ).rowcount
                 if replaced:

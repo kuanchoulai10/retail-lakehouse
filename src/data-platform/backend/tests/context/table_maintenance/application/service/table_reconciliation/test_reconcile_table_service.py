@@ -1475,6 +1475,46 @@ def test_a_retry_with_the_same_id_replaces_the_pending_reconciliation(
     assert (retried.recorded, saved.reconciled_at, saved.plan_start) == (True, later, PlanStart.PENDING)
 
 
+def test_a_retry_of_a_pass_with_nothing_to_start_replaces_it(planner, tables_repo, catalog, now, reconciliations):
+    """A reconcile with nothing to start, retried after it saved, replaces its reconciliation instead of failing."""
+    _table(tables_repo, now)
+    _plan(planner, now, reconciliation_id="rc-00000000000000000000000abd")
+    later = now + timedelta(seconds=30)
+    retried = _plan(planner, later, reconciliation_id="rc-00000000000000000000000abd")
+    (saved,) = reconciliations.list_all()
+    assert (retried.status, retried.reason, retried.recorded) == ("skip", "not_found", True)
+    assert (saved.reconciled_at, saved.skip_reason, saved.plan_start) == (
+        later,
+        "not_found",
+        PlanStart.NOTHING_TO_START,
+    )
+
+
+def test_a_purge_failure_does_not_fail_the_pass(
+    planner, tables_repo, catalog, now, reconciliations, monkeypatch, caplog
+):
+    """A purge of expired reconciliations that fails is logged; the pass is saved and its plan returned."""
+
+    def _database_gone(_table_uuid, _cutoff):
+        msg = "database gone"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(reconciliations, "delete_expired", _database_gone)
+    _table(tables_repo, now)
+    _observe(catalog, now)
+    with caplog.at_level("WARNING"):
+        output = _plan(planner, now, reconciliation_id="rc-00000000000000000000000abe")
+    (saved,) = reconciliations.list_all()
+    assert (saved.id.value, saved.plan_start) == ("rc-00000000000000000000000abe", PlanStart.PENDING)
+    assert output.recorded is True
+    assert [o.operation for o in output.operations] == [op.value for op in saved.plan_operations()]
+    assert any(
+        "u-1" in record.getMessage() and "database gone" in record.getMessage()
+        for record in caplog.records
+        if record.levelname == "WARNING"
+    )
+
+
 def test_an_unknown_table_is_not_recorded(planner, now, reconciliations):
     """A table maintenance does not know is never recorded."""
     assert _plan(planner, now, uuid="missing").recorded is False

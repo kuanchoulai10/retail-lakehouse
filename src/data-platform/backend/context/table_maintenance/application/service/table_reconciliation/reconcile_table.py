@@ -113,7 +113,8 @@ class ReconcileTableService(ReconcileTableUseCase):
         lets ``reconcile_table`` decide: a skip (dropped, unmanaged, or not found in the catalog under
         its uuid), or one assessment per operation and the maintenance plan. The reconciliation is
         saved under the request's id, replacing one a retry saved before while its plan start is
-        pending, and the table's reconciliations older than the retention are deleted, its latest kept.
+        ``pending`` or ``nothing_to_start``, and then the table's reconciliations older than the
+        retention are deleted, its latest kept; a failed delete is logged and the pass stands.
 
         A pass that observes the table first lifts the needs-attention marks set under an earlier
         applicable policy and saves the table, with its version checked, only when it lifted any (a
@@ -167,7 +168,7 @@ class ReconcileTableService(ReconcileTableUseCase):
                 partition_selection=self._partition_selection,
             )
             self._reconciliations_repo.save(reconciled.reconciliation)
-            self._reconciliations_repo.delete_expired(table.id, request.now - self._retention)
+            self._purge_expired(table.id, request.now)
             return self._render(
                 table,
                 applied,
@@ -199,6 +200,17 @@ class ReconcileTableService(ReconcileTableUseCase):
         """
         if at is not None and table.record_last_commit(at):
             self._tables_repo.record_last_commit(table.id, at)
+
+    def _purge_expired(self, table_id: TableId, now: datetime) -> None:
+        """Delete the table's reconciliations older than the retention; a failure is logged and nothing more.
+
+        The pass is already saved, so housekeeping that fails neither fails nor retries it; an
+        expired reconciliation left behind goes with the table's next pass.
+        """
+        try:
+            self._reconciliations_repo.delete_expired(table_id, now - self._retention)
+        except Exception as exc:
+            logger.warning("could not delete the expired reconciliations of table %s: %s", table_id.value, exc)
 
     def _save_metrics(self, table: Table, observation: TableObservation, at: datetime) -> None:
         """Save the metrics ``observation`` shows; a failure to measure or save them is logged and nothing more.

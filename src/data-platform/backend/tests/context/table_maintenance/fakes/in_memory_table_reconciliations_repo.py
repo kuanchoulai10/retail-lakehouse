@@ -35,9 +35,9 @@ class InMemoryTableReconciliationsRepo(TableReconciliationsRepo):
         return entity
 
     def save(self, reconciliation: TableReconciliation) -> None:
-        """Insert the reconciliation, or replace the stored one with its id while that one's start is pending."""
+        """Insert the reconciliation, or replace the stored one with its id while no start is recorded on it."""
         stored = self.items.get(reconciliation.id.value)
-        if stored is not None and stored.plan_start is not PlanStart.PENDING:
+        if stored is not None and stored.plan_start not in {PlanStart.PENDING, PlanStart.NOTHING_TO_START}:
             msg = f"reconciliation {reconciliation.id.value} already recorded its plan start as {stored.plan_start}"
             raise ConflictError(msg)
         self.items[reconciliation.id.value] = reconciliation.model_copy(deep=True)

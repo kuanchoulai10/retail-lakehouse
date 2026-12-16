@@ -21,10 +21,12 @@ class TableReconciliationsRepo(Repository[TableReconciliation]):
 
     @abstractmethod
     def save(self, reconciliation: TableReconciliation) -> None:
-        """Store the reconciliation: insert it, or replace the stored one with its id while that one's start is pending.
+        """Store the reconciliation: insert it, or replace the stored one with its id while no start is recorded on it.
 
-        Raise ``ConflictError`` when the stored reconciliation with its id has its plan start
-        recorded (anything but ``pending``); the stored one is then left as it was.
+        The stored one is replaced while its plan start is ``pending`` or ``nothing_to_start`` (a
+        reconciliation with nothing to start never records a start), so a retried reconcile that
+        saved before replaces its own record. Raise ``ConflictError`` when the stored one has its
+        start recorded (``started``, ``start_failed`` or ``not_started``); it is then left as it was.
         """
 
     @abstractmethod

@@ -243,9 +243,14 @@ def test_save_inserts_a_new_reconciliation(repo: TableReconciliationsRepo):
     assert [r.id for r in repo.list_all()] == [rec.id]
 
 
-def test_save_replaces_a_pending_reconciliation_with_the_same_id(repo: TableReconciliationsRepo):
-    """A retried save of a reconciliation whose start is pending replaces the stored one."""
-    repo.save(_pending(_rc(1)))
+@pytest.mark.parametrize("stored", [PlanStart.PENDING, PlanStart.NOTHING_TO_START])
+def test_save_replaces_a_reconciliation_with_the_same_id_while_no_start_is_recorded(
+    repo: TableReconciliationsRepo, stored: PlanStart
+):
+    """A retried save replaces the stored one while its start is pending or it has nothing to start."""
+    first = _pending(_rc(1)) if stored is PlanStart.PENDING else _rec(_rc(1))
+    repo.save(first)
+    assert first.plan_start is stored
     again = _rec(
         _rc(1),
         at=NOW + timedelta(seconds=5),
@@ -273,31 +278,26 @@ def test_save_records_the_start_of_a_pending_reconciliation(repo: TableReconcili
     assert (loaded.plan_start, loaded.run_ids) == (PlanStart.STARTED, {Op.EXPIRE_SNAPSHOTS: RUN_2})
 
 
-@pytest.mark.parametrize(
-    "stored", [PlanStart.STARTED, PlanStart.START_FAILED, PlanStart.NOT_STARTED, PlanStart.NOTHING_TO_START]
-)
+@pytest.mark.parametrize("stored", [PlanStart.STARTED, PlanStart.START_FAILED, PlanStart.NOT_STARTED])
 def test_save_refuses_to_replace_a_reconciliation_whose_start_is_recorded(
     repo: TableReconciliationsRepo, stored: PlanStart
 ):
     """A reconciliation whose plan start is recorded is never replaced, and stays as it was."""
-    if stored is PlanStart.NOTHING_TO_START:
-        first = _rec(_rc(1))
+    first = _pending(_rc(1))
+    if stored is PlanStart.STARTED:
+        first.record_start({Op.EXPIRE_SNAPSHOTS: RUN_1})
+    elif stored is PlanStart.START_FAILED:
+        first.record_start_failed()
     else:
-        first = _pending(_rc(1))
-        if stored is PlanStart.STARTED:
-            first.record_start({Op.EXPIRE_SNAPSHOTS: RUN_1})
-        elif stored is PlanStart.START_FAILED:
-            first.record_start_failed()
-        else:
-            first.record_not_started()
+        first.record_not_started()
     repo.save(first)
 
     with pytest.raises(ConflictError, match=_rc(1)):
         repo.save(_pending(_rc(1)))
 
-    assert repo.get(TableReconciliationId(_rc(1))) == first
     loaded = repo.get(TableReconciliationId(_rc(1)))
     assert loaded is not None
+    assert loaded.model_dump() == first.model_dump()
     assert loaded.plan_start is stored
 
 
