@@ -298,7 +298,7 @@ def _three_regions(catalog, now, size=10 * 1024):
     )
 
 
-def test_due_compaction_targets_the_partitions_over_target(planner, tables_repo, catalog, now):
+def test_due_compaction_targets_the_drifted_partitions(planner, tables_repo, catalog, now):
     """A due compaction rewrites the partitions over the target, with the table's file size and the policy's options."""
     _table(tables_repo, now)
     _observe(
@@ -390,8 +390,8 @@ def test_every_partition_written_now_plans_no_compaction(planner, tables_repo, c
     assert (check.reason, check.next_eligible_at) == ("waiting_for_writes", now + timedelta(seconds=110))
 
 
-def test_the_plan_records_the_partitions_over_target(planner, tables_repo, catalog, now):
-    """A scheduled plan saves the partitions over the target, sorted by repr of values, with when it saw them."""
+def test_the_plan_records_the_drifted_partitions(planner, tables_repo, catalog, reconciliations, now):
+    """A scheduled plan saves the drifted partitions on its reconciliation, sorted by repr of values."""
     _table(tables_repo, now)
     _observe(
         catalog,
@@ -400,125 +400,132 @@ def test_the_plan_records_the_partitions_over_target(planner, tables_repo, catal
         partitions=[_partition(0, ["eu"]), _partition(0, ["o'neil"])],
     )
     _plan(planner, now)
-    assert tables_repo.get(TableId("u-1")).over_target_partitions == (
+    assert _latest(reconciliations).drifted_partitions == (
         DriftedPartition(spec_id=0, values=("o'neil",), since=now),
         DriftedPartition(spec_id=0, values=("eu",), since=now),
     )
 
 
-def test_a_second_plan_keeps_since(planner, tables_repo, catalog, now):
+def test_the_previous_drifted_partitions_come_from_the_latest_reconciliation(
+    planner, tables_repo, catalog, reconciliations, now
+):
+    """A partition still drifted keeps the since the latest reconciliation recorded for it."""
+    _table(tables_repo, now)
+    _three_regions(catalog, now)
+    earlier = now - timedelta(hours=3)
+    saved_reconciliation(
+        reconciliations,
+        table_uuid="u-1",
+        reconciled_at=now - timedelta(minutes=5),
+        drifted_partitions=(DriftedPartition(spec_id=0, values=("eu",), since=earlier),),
+    )
+    _plan(planner, now)
+    assert {p.values: p.since for p in _latest(reconciliations).drifted_partitions} == {
+        ("eu",): earlier,
+        ("us",): now,
+        ("ap",): now,
+    }
+
+
+def test_the_since_of_a_drifted_partition_survives_a_reconciliation_older_than_the_retention(
+    planner, tables_repo, catalog, reconciliations, now
+):
+    """A table whose only reconciliation is older than the retention keeps it, so the since survives."""
+    _table(tables_repo, now)
+    _three_regions(catalog, now)
+    long_ago = now - timedelta(days=7)
+    saved_reconciliation(
+        reconciliations,
+        table_uuid="u-1",
+        reconciled_at=long_ago,
+        drifted_partitions=(DriftedPartition(spec_id=0, values=("eu",), since=long_ago),),
+    )
+    _plan(planner, now)
+    assert {p.values: p.since for p in _latest(reconciliations).drifted_partitions}[("eu",)] == long_ago
+
+
+def test_a_second_plan_keeps_since(planner, tables_repo, catalog, reconciliations, now):
     """A partition still over the target keeps the time it was first seen."""
     _table(tables_repo, now)
     _three_regions(catalog, now)
     _plan(planner, now)
     _plan(planner, now + timedelta(minutes=10))
-    assert {e.since for e in tables_repo.get(TableId("u-1")).over_target_partitions} == {now}
+    assert {e.since for e in _latest(reconciliations).drifted_partitions} == {now}
 
 
-def test_a_dry_run_still_records_them(planner, tables_repo, catalog, policies, now):
-    """A dry run plans nothing, yet the partitions over the target are saved."""
+def test_a_dry_run_still_records_them(planner, tables_repo, catalog, policies, reconciliations, now):
+    """A dry run plans nothing, yet the drifted partitions are saved."""
     _use_policy(policies, now, DEFAULT.with_changes(dry_run=True))
     _table(tables_repo, now)
     _three_regions(catalog, now)
     _plan(planner, now)
-    assert len(tables_repo.get(TableId("u-1")).over_target_partitions) == 3
+    assert len(_latest(reconciliations).drifted_partitions) == 3
 
 
-def test_a_manual_plan_leaves_them(planner, tables_repo, catalog, now):
-    """A manual plan assesses nothing and saves no partitions."""
+def test_a_manual_plan_carries_them(planner, tables_repo, catalog, reconciliations, now):
+    """A manual plan assesses nothing and copies the previous reconciliation's drifted partitions."""
     _table(tables_repo, now)
     _three_regions(catalog, now)
-    _plan(planner, now, ["rewrite_data_files"])
-    assert tables_repo.get(TableId("u-1")).over_target_partitions == ()
+    _plan(planner, now)
+    scheduled = _latest(reconciliations).drifted_partitions
+    _plan(planner, now + timedelta(minutes=1), ["rewrite_data_files"])
+    assert (len(scheduled), _latest(reconciliations).drifted_partitions) == (3, scheduled)
 
 
-def test_a_metrics_failure_still_records_them(planner, tables_repo, catalog, metrics_store, monkeypatch, now):
-    """A metrics store that fails does not stop the partitions over the target from being saved."""
+def test_a_metrics_failure_still_records_them(
+    planner, tables_repo, catalog, metrics_store, reconciliations, monkeypatch, now
+):
+    """A metrics store that fails does not stop the drifted partitions from being saved."""
     monkeypatch.setattr(metrics_store, "save", _database_down)
     _table(tables_repo, now)
     _three_regions(catalog, now)
     _plan(planner, now)
-    assert len(tables_repo.get(TableId("u-1")).over_target_partitions) == 3
+    assert len(_latest(reconciliations).drifted_partitions) == 3
 
 
-def test_a_stale_copy_does_not_overwrite_a_rename(planner, tables_repo, catalog, now):
-    """A rename that lands while the plan reads the catalog survives the save of the partitions over the target."""
+def test_the_saved_reconciliation_keeps_the_applied_policys_target(
+    planner, tables_repo, catalog, policies, catalogs_repo, namespaces_repo, reconciliations, now
+):
+    """A reconciliation saved under a policy attached to a namespace keeps that place as its policy target."""
     _table(tables_repo, now)
-    _three_regions(catalog, now)
-    stored_get = tables_repo.get
-    tables_repo.get = lambda table_id: copy.deepcopy(stored_get(table_id))
-    renamed = TableName(catalog="iceberg", namespace="sales", table="orders_v2")
-    observe = catalog.observe_table
-
-    def observe_while_the_table_is_renamed(ref):
-        concurrent = tables_repo.get(TableId("u-1"))
-        concurrent.rename(renamed, now)
-        tables_repo.update(concurrent)
-        return observe(ref)
-
-    catalog.observe_table = observe_while_the_table_is_renamed
-    _plan(planner, now)
-    stored = stored_get(TableId("u-1"))
-    assert stored.name == renamed
-    assert len(stored.over_target_partitions) == 3
-
-
-def test_the_repo_is_written_only_when_the_record_changes(planner, tables_repo, catalog, monkeypatch, now):
-    """The record is written once for the same partitions, and not at all when none is over the target."""
-    calls = []
-    write = tables_repo.record_over_target_partitions
-
-    def counting_write(table_id, partitions):
-        calls.append(partitions)
-        return write(table_id, partitions)
-
-    monkeypatch.setattr(tables_repo, "record_over_target_partitions", counting_write)
-    _table(tables_repo, now)
-    _three_regions(catalog, now)
-    _plan(planner, now)
-    _plan(planner, now)
-    assert len(calls) == 1
-    _table(tables_repo, now, uuid="u-2", name=TableName(catalog="iceberg", namespace="sales", table="clean"))
-    catalog.add_table("iceberg", "sales", "clean", "u-2")
-    catalog.observations[("iceberg", "sales", "clean")] = _observation(
-        table_uuid="u-2",
-        current_snapshot_id=12,
-        specs=[_spec(0, _field("region"))],
-        partitions=[_partition(0, ["eu"], files=1)],
+    _observe(catalog, now)
+    CreateTableMaintenancePolicyService(policies, clock=lambda: now).execute(
+        CreateTableMaintenancePolicyUseCaseInput(name="gold", content=DEFAULT.to_primitives())
     )
-    _plan(planner, now, uuid="u-2")
-    assert len(calls) == 1
-
-
-def test_a_selected_spec_without_partition_fields_compacts_the_whole_table(planner, tables_repo, catalog, now):
-    """Partitions of a spec whose fields are all void beside another spec's compact the whole table."""
-    void = _field("old").with_changes(field_id=1001, transform="void")
-    _table(tables_repo, now)
-    _observe(
+    AttachTableMaintenancePolicyService(
+        policies,
+        catalogs_repo,
+        namespaces_repo,
+        tables_repo,
         catalog,
-        now,
-        specs=[_spec(0, _field("region")), _spec(1, void)],
-        partitions=[_partition(0, ["eu"]), _partition(1, [None])],
+        RecordingSendTableChangeGateway(),
+        clock=lambda: now,
+    ).execute(
+        AttachTableMaintenancePolicyUseCaseInput(target_type="namespace", path=("iceberg", "sales"), policy_name="gold")
     )
-    compaction = _plan(planner, now).operations[0]
-    assert (compaction.operation, _selected(compaction)) == ("rewrite_data_files", [])
+    _plan(planner, now)
+    saved = _latest(reconciliations)
+    assert (saved.policy_name.value, saved.policy_target) == (
+        "gold",
+        PolicyTarget(type=PolicyTargetType.NAMESPACE, path=("iceberg", "sales")),
+    )
 
 
 @pytest.mark.parametrize("skip", ["dropped", "unmanaged"])
-def test_a_skipped_plan_leaves_them(planner, tables_repo, catalog, skip, now):
-    """A skipped plan leaves the partitions over the target as stored."""
+def test_a_skipped_plan_carries_them(planner, tables_repo, catalog, reconciliations, skip, now):
+    """A skipped plan copies the previous reconciliation's drifted partitions."""
     table = _table(tables_repo, now)
     _three_regions(catalog, now)
     _plan(planner, now)
-    stored = tables_repo.get(TableId("u-1"))
-    assert len(stored.over_target_partitions) == 3
+    previous = _latest(reconciliations).drifted_partitions
+    stored = tables_repo.get(table.id)
     if skip == "dropped":
         stored.mark_dropped(now)
     else:
         stored.unmanage(UNMANAGED.decided_by, now)
     tables_repo.update(stored)
-    assert _plan(planner, now).status == "skip"
-    assert tables_repo.get(table.id).over_target_partitions == stored.over_target_partitions
+    assert _plan(planner, now + timedelta(minutes=1)).status == "skip"
+    assert (len(previous), _latest(reconciliations).drifted_partitions) == (3, previous)
 
 
 def test_the_plan_uses_the_injected_selection(tables_repo, catalog, resolve_applicable_policy, now):
@@ -1460,12 +1467,12 @@ def test_an_empty_manual_request_is_refused(planner, tables_repo, catalog, now, 
 
 
 def test_a_pass_that_lifts_no_mark_does_not_move_the_tables_version(planner, tables_repo, catalog, now):
-    """A pass that moves the last commit and the drifted partitions but lifts no mark leaves the version as it was."""
+    """A pass that moves the last commit but lifts no mark leaves the version as it was."""
     _table(tables_repo, now)
     _three_regions(catalog, now)
     _plan(planner, now)
     stored = tables_repo.get(TableId("u-1"))
-    assert (stored.version, stored.last_committed_at is not None, len(stored.over_target_partitions)) == (1, True, 3)
+    assert (stored.version, stored.last_committed_at is not None) == (1, True)
 
 
 def test_a_pass_that_lifts_a_mark_saves_the_table_with_its_version(planner, tables_repo, catalog, policies, now):

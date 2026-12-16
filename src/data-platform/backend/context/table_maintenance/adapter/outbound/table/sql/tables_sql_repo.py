@@ -8,10 +8,7 @@ from sqlalchemy import case, insert, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from context.table_maintenance.adapter.outbound.shared.sql import UtcDateTime, raise_place_write_refused
-from context.table_maintenance.adapter.outbound.table.sql.table_row_mapper import (
-    TableRowMapper,
-    encode_over_target_partitions,
-)
+from context.table_maintenance.adapter.outbound.table.sql.table_row_mapper import TableRowMapper
 from context.table_maintenance.adapter.outbound.table.sql.tables_table import (
     tables_table as t,
 )
@@ -29,7 +26,6 @@ if TYPE_CHECKING:
 
     from base import EntityId
     from context.table_maintenance.application.port.outbound.table import (
-        DriftedPartition,
         Table,
         TableId,
         TableName,
@@ -46,14 +42,14 @@ class TablesSqlRepo(TablesRepo):
         self._engine = engine
 
     def create(self, entity: Table) -> Table:
-        """Insert a new table, always with an empty over-target record, whatever the entity holds.
+        """Insert a new table.
 
         A stored uuid raises ConcurrentUpdateError (another writer registered it first), and a policy
         the table holds that does not exist raises ConflictError.
         """
         try:
             with self._engine.begin() as conn:
-                conn.execute(insert(t).values(**TableRowMapper.to_values(entity), over_target_partitions_json=[]))
+                conn.execute(insert(t).values(**TableRowMapper.to_values(entity)))
         except IntegrityError as exc:
             raise_place_write_refused(
                 exc,
@@ -117,16 +113,6 @@ class TablesSqlRepo(TablesRepo):
             update(t)
             .where(t.c.uuid == table_id.value, t.c.status != TableStatus.DROPPED.value, _commit_moves(at))
             .values(last_committed_at=at)
-        )
-        with self._engine.begin() as conn:
-            return conn.execute(stmt).rowcount == 1
-
-    def record_over_target_partitions(self, table_id: TableId, partitions: Sequence[DriftedPartition]) -> bool:
-        """Write only the over-target partitions, when the table exists and is not dropped."""
-        stmt = (
-            update(t)
-            .where(t.c.uuid == table_id.value, t.c.status != TableStatus.DROPPED.value)
-            .values(over_target_partitions_json=encode_over_target_partitions(partitions))
         )
         with self._engine.begin() as conn:
             return conn.execute(stmt).rowcount == 1

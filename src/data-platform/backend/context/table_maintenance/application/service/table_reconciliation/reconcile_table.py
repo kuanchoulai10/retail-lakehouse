@@ -116,8 +116,8 @@ class ReconcileTableService(ReconcileTableUseCase):
         applicable policy and saves the table, with its version checked, only when it lifted any (a
         concurrent change raises ``ConcurrentUpdateError``, and the caller retries); then it writes
         the newest commit alone, when that moves the last commit, and saves the table's metrics. A
-        skip forgets the metrics. Until the reconciliation holds them for the next pass, the drifted
-        partitions it found are written to the table alone, when they changed.
+        skip forgets the metrics. The drifted partitions the pass starts from are those of the table's
+        latest reconciliation, none when it has none, and the saved reconciliation holds the ones it found.
 
         Every planned operation starts at the size the table remembers for it, and a due compaction
         rewrites with the policy's rewrite options: the selected partitions with their ``where``
@@ -145,6 +145,7 @@ class ReconcileTableService(ReconcileTableUseCase):
                 self._save_metrics(table, observation, request.now)
             else:
                 self._forget_metrics(request.table_uuid)
+            previous = self._reconciliations_repo.latest_for(table.id)
             reconciled = reconcile_table(
                 reconciliation_id=reconciliation_id,
                 table_uuid=table.id,
@@ -157,12 +158,11 @@ class ReconcileTableService(ReconcileTableUseCase):
                 observation=observation,
                 wake_reasons=wake_reasons,
                 manual=manual,
-                previous_drifted=table.over_target_partitions,
+                previous_drifted=previous.drifted_partitions if previous is not None else (),
                 now=request.now,
                 cooldowns=self._cooldowns,
                 partition_selection=self._partition_selection,
             )
-            self._record_drifted_partitions(table, reconciled.reconciliation)
             self._reconciliations_repo.save(reconciled.reconciliation)
             self._reconciliations_repo.delete_expired(table.id, request.now - _RETENTION)
             return self._render(
@@ -196,17 +196,6 @@ class ReconcileTableService(ReconcileTableUseCase):
         """
         if at is not None and table.record_last_commit(at):
             self._tables_repo.record_last_commit(table.id, at)
-
-    def _record_drifted_partitions(self, table: Table, reconciliation: TableReconciliation) -> None:
-        """Write the drifted partitions of a pass that was not a skip, when they differ from the table read.
-
-        Only that column is written, and the store skips a dropped table, so a rename, unmanage
-        or recorded result landed during the catalog read is never put back.
-        """
-        if reconciliation.skip_reason is not None:
-            return
-        if table.record_over_target_partitions(reconciliation.drifted_partitions):
-            self._tables_repo.record_over_target_partitions(table.id, reconciliation.drifted_partitions)
 
     def _save_metrics(self, table: Table, observation: TableObservation, at: datetime) -> None:
         """Save the metrics ``observation`` shows; a failure to measure or save them is logged and nothing more.

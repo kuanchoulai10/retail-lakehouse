@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from context.table_maintenance.application.domain.model.shared import (
     ComputeSize,
-    DriftedPartition,
     MaintenanceOperation,
     ManifestStats,
     PartitionFieldInfo,
@@ -98,7 +97,6 @@ __all__ = [
     "ManifestStats",
     "MetricHistoryUnavailableError",
     "OperationState",
-    "DriftedPartition",
     "PartitionFieldInfo",
     "PartitionSpecInfo",
     "PartitionStats",

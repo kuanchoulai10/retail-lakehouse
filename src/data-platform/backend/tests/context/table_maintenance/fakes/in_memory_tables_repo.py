@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from base import EntityId
-    from context.table_maintenance.application.domain.model.shared import DriftedPartition, TableId
+    from context.table_maintenance.application.domain.model.shared import TableId
     from context.table_maintenance.application.domain.model.table import Table, TableName
 
 
@@ -47,7 +47,7 @@ class InMemoryTablesRepo(TablesRepo):
         """Store a new copy of the table at the next version and return it, as the SQL adapter does.
 
         A table read at another version than the stored one raises ConcurrentUpdateError and changes
-        nothing. The copy keeps the stored over-target partitions and the later of the two last commits.
+        nothing. The copy keeps the stored drifted partitions and the later of the two last commits.
         The caller's object is never changed, so a second save of it is refused like any stale copy.
         """
         stored = self.items.get(table.id.value)
@@ -60,7 +60,6 @@ class InMemoryTablesRepo(TablesRepo):
             deep=True,
             update={
                 "version": table.version + 1,
-                "over_target_partitions": stored.over_target_partitions,
                 "last_committed_at": max(commits, default=None),
             },
         )
@@ -72,14 +71,6 @@ class InMemoryTablesRepo(TablesRepo):
         self.commit_writes.append((table_id.value, at))
         stored = self.items.get(table_id.value)
         return stored is not None and stored.record_last_commit(at)
-
-    def record_over_target_partitions(self, table_id: TableId, partitions: Sequence[DriftedPartition]) -> bool:
-        """Replace the stored table's over-target partitions; return whether a live row matched."""
-        stored = self.items.get(table_id.value)
-        if stored is None or stored.status == TableStatus.DROPPED:
-            return False
-        stored.record_over_target_partitions(partitions)
-        return True
 
     def find_by_name(self, name: TableName) -> Table | None:
         """Return the latest-updated non-dropped table with this name."""

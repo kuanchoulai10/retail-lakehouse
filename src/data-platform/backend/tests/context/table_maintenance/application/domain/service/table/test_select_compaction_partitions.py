@@ -34,7 +34,7 @@ def since(partition, at):
     return DriftedPartition(spec_id=partition.spec_id, values=partition.values, since=at)
 
 
-def test_nothing_over_target_selects_nothing():
+def test_nothing_drifted_selects_nothing():
     """With no partition over the target nothing is selected or waiting."""
     assert select_compaction_partitions([], [], NOW, SETTINGS) == PartitionSelection()
 
@@ -75,7 +75,7 @@ def test_every_partition_waiting_is_all_waiting():
     assert (got.all_waiting, got.selected) == (True, ())
 
 
-def test_a_partition_over_target_past_the_max_wait_runs_while_written():
+def test_a_drifted_partition_past_the_max_wait_runs_while_written():
     """A partition over the target for the longest wait runs even while written."""
     hot = p(0, "hot", written=NOW - timedelta(seconds=10))
     got = select_compaction_partitions([(hot, 5)], [since(hot, NOW - timedelta(minutes=61))], NOW, SETTINGS)
@@ -151,7 +151,7 @@ def test_waiting_is_in_the_selection_order():
     assert [w.values for w in got.waiting] == [("b",), ("a",)]
 
 
-def test_a_partition_over_target_past_the_max_wait_beats_more_reducible_ones_under_the_cap():
+def test_a_drifted_partition_past_the_max_wait_beats_more_reducible_ones_under_the_cap():
     """Under the cap a partition over the target for the longest wait goes before the most reducible ones."""
     cold = p(0, "cold")
     busy = [p(0, f"busy{i:02}") for i in range(10)]
@@ -197,7 +197,7 @@ def test_a_waiting_partition_past_no_wait_is_not_pulled_ahead_by_the_overdue_ord
     assert (got.selected, got.waiting) == ((), (waiting,))
 
 
-def test_a_partition_over_target_for_exactly_the_max_wait_counts_as_past_it():
+def test_a_drifted_partition_for_exactly_the_max_wait_counts_as_past_it():
     """A partition over the target for exactly the longest wait is overdue and goes before a more reducible one."""
     exact, busy = p(0, "exact"), p(0, "busy")
     tracked = [since(exact, NOW - SETTINGS.max_quiet_wait), since(busy, NOW - timedelta(minutes=10))]

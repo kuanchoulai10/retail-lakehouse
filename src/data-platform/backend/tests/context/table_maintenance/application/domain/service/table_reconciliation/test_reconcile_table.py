@@ -27,6 +27,7 @@ from context.table_maintenance.application.domain.model.table import (
     TableName,
 )
 from context.table_maintenance.application.domain.model.table_maintenance_policy import (
+    CompactionUnit,
     MaintenancePolicyContent,
     TableMaintenancePolicyName,
 )
@@ -220,3 +221,62 @@ def test_the_reconciliation_keeps_the_wake_reasons_and_policy():
     assert (r.id, r.table_uuid, r.reconciled_at, dict(r.wake_reasons)) == (REC, TableId(UUID), NOW, wake)
     assert (r.policy_id, r.policy_name, r.policy_version, r.policy_target) == (NIGHTLY, NIGHTLY_NAME, 3, TARGET)
     assert r.run_ids == {}
+
+
+def per_table_policy() -> MaintenancePolicyContent:
+    """Return the default policy with its compaction measured per table."""
+    spec = DEFAULT.rewrite_data_files
+    assert spec is not None
+    return DEFAULT.with_changes(
+        rewrite_data_files=spec.with_changes(target=spec.target.with_changes(per=CompactionUnit.TABLE))
+    )
+
+
+def test_a_per_partition_pass_tracks_the_drifted_partitions_from_the_previous_ones():
+    """A partition still drifted keeps its since, a new one gets now, a gone one is dropped."""
+    gone = DriftedPartition(spec_id=0, values=(2,), since=NOW - timedelta(hours=1))
+    reconciled = reconcile(
+        table(), observation=obs(part(9, 1), part(9, 3), part(1, 2)), previous_drifted=(EARLIER, gone)
+    )
+    assert reconciled.reconciliation.drifted_partitions == (
+        EARLIER,
+        DriftedPartition(spec_id=0, values=(3,), since=NOW),
+    )
+
+
+def test_a_per_table_compaction_pass_has_no_drifted_partitions():
+    """A compaction measured per table tracks no partitions, so the previous ones are not carried."""
+    reconciled = reconcile(table(), policy=per_table_policy(), observation=obs(part(9, 1), part(9, 3)))
+    assert reasons(reconciled)[Op.REWRITE_DATA_FILES] == AssessmentReason.DRIFTED
+    assert reconciled.reconciliation.drifted_partitions == ()
+
+
+def test_a_policy_without_compaction_has_no_drifted_partitions():
+    """A policy with no compaction block tracks no partitions."""
+    reconciled = reconcile(table(), policy=DEFAULT.with_changes(rewrite_data_files=None), observation=obs(part(9, 1)))
+    assert reconciled.reconciliation.drifted_partitions == ()
+
+
+def test_a_manual_run_carries_the_previous_drifted_partitions():
+    """A manual run measures nothing and copies the previous drifted partitions."""
+    reconciled = reconcile(table(), observation=obs(part(1, 5)), manual=[Op.REWRITE_DATA_FILES])
+    assert reconciled.reconciliation.drifted_partitions == (EARLIER,)
+
+
+def test_a_skip_carries_the_previous_drifted_partitions():
+    """A skipped pass copies the previous drifted partitions."""
+    t = table()
+    t.mark_dropped(NOW)
+    assert reconcile(t, observation=None).reconciliation.drifted_partitions == (EARLIER,)
+
+
+def test_a_held_compaction_still_tracks_its_drifted_partitions():
+    """A compaction held by its cooldown is still measured, and its drifted partitions tracked."""
+    t = table()
+    t.record_operation_result(Op.REWRITE_DATA_FILES, False, NOW - timedelta(seconds=1))
+    reconciled = reconcile(t, observation=obs(part(9, 1), part(9, 3)))
+    assert reasons(reconciled)[Op.REWRITE_DATA_FILES] == AssessmentReason.IN_FAILURE_BACKOFF
+    assert reconciled.reconciliation.drifted_partitions == (
+        EARLIER,
+        DriftedPartition(spec_id=0, values=(3,), since=NOW),
+    )

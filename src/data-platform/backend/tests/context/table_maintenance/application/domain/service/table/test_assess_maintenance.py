@@ -120,11 +120,16 @@ def snaps(n, old):
     )
 
 
-def assess_table(t: Table, policy: MaintenancePolicyContent, o: TableObservation, now: datetime, **settings):
-    """Assess the table's maintenance state, tracking from the drifted partitions the table holds."""
-    return assess_maintenance(
-        t.maintenance_state(), policy, o, now, previous_drifted=t.over_target_partitions, **settings
-    )
+def assess_table(
+    t: Table,
+    policy: MaintenancePolicyContent,
+    o: TableObservation,
+    now: datetime,
+    previous: tuple[DriftedPartition, ...] = (),
+    **settings,
+):
+    """Assess the table's maintenance state, tracking from the ``previous`` drifted partitions."""
+    return assess_maintenance(t.maintenance_state(), policy, o, now, previous_drifted=previous, **settings)
 
 
 def assess(
@@ -234,7 +239,7 @@ def test_per_partition_compares_each_partition():
     assert (a.measured, a.qualifying_partitions) == (0, 0)
 
 
-def test_per_partition_counts_the_partitions_over_target():
+def test_per_partition_counts_the_drifted_partitions():
     """Per partition, the reducible files are the sum over the partitions over the target."""
     o = obs(partitions=(part(7, value=1), part(1, value=2), part(9, value=3)))
     a = assess(table(), o, Op.REWRITE_DATA_FILES, compaction())
@@ -561,7 +566,7 @@ def _compaction_of(assessment):
     return next(o for o in assessment.operations if o.operation == Op.REWRITE_DATA_FILES)
 
 
-def test_per_partition_plans_only_the_partitions_over_target():
+def test_per_partition_plans_only_the_drifted_partitions():
     """Per partition, only the partitions over the target are planned, most reducible files first."""
     o = obs(partitions=(part(9, value=1), part(1, value=2), part(7, value=3)))
     a = _compaction_of(assess_table(table(), compaction(), o, NOW))
@@ -608,12 +613,11 @@ def test_some_waiting_some_selected_is_due():
     assert (_measurement(a, "selected_partitions").observed, _measurement(a, "waiting_partitions").observed) == (1, 1)
 
 
-def test_a_partition_over_target_for_an_hour_runs_while_written():
+def test_a_drifted_partition_for_an_hour_runs_while_written():
     """A partition over the target for the longest wait runs although it is still being written."""
     hot = written(part(9, value=1), NOW - timedelta(seconds=10))
-    t = table()
-    t.record_over_target_partitions((DriftedPartition(spec_id=0, values=(1,), since=NOW - timedelta(minutes=61)),))
-    a = _compaction_of(assess_table(t, compaction(), obs(partitions=(hot,)), NOW))
+    previous = (DriftedPartition(spec_id=0, values=(1,), since=NOW - timedelta(minutes=61)),)
+    a = _compaction_of(assess_table(table(), compaction(), obs(partitions=(hot,)), NOW, previous))
     assert a.planned.partitions == (hot,)
 
 
@@ -631,7 +635,7 @@ def test_waiting_and_cooldown_reads_cooldown():
 
 
 def test_waiting_and_needs_attention_reads_needs_attention():
-    """A compaction that waits and needs attention says so, and the over-target partitions are still tracked."""
+    """A compaction that waits and needs attention says so, and the drifted partitions are still tracked."""
     t = _needing_attention(Op.REWRITE_DATA_FILES)
     result = assess_table(t, compaction(), obs(partitions=(written(part(9), NOW),)), NOW)
     a = _compaction_of(result)
@@ -641,17 +645,16 @@ def test_waiting_and_needs_attention_reads_needs_attention():
 
 def test_the_assessment_returns_the_tracked_partitions():
     """The assessment keeps the since of a tracked partition and starts a new one at now."""
-    t = table()
-    t.record_over_target_partitions((DriftedPartition(spec_id=0, values=(3,), since=NOW - timedelta(hours=2)),))
+    previous = (DriftedPartition(spec_id=0, values=(3,), since=NOW - timedelta(hours=2)),)
     o = obs(partitions=(part(9, value=1), part(1, value=2), part(9, value=3)))
-    assert assess_table(t, compaction(), o, NOW).drifted_partitions == (
+    assert assess_table(table(), compaction(), o, NOW, previous).drifted_partitions == (
         DriftedPartition(spec_id=0, values=(1,), since=NOW),
         DriftedPartition(spec_id=0, values=(3,), since=NOW - timedelta(hours=2)),
     )
 
 
 def test_tracking_continues_during_cooldown():
-    """A cooldown does not hide the over-target partitions, so their since is not restarted."""
+    """A cooldown does not hide the drifted partitions, so their since is not restarted."""
     t = table()
     t.record_operation_result(Op.REWRITE_DATA_FILES, True, NOW - timedelta(minutes=10), size=ComputeSize.S)
     result = assess_table(t, compaction(), obs(partitions=(part(9),)), NOW)
@@ -744,7 +747,7 @@ def test_a_selected_partition_of_an_unknown_spec_plans_the_whole_table():
     assert (a.reason, a.planned.partitions) == (AssessmentReason.DRIFTED, ())
 
 
-def test_a_non_finite_partition_over_target_is_due_but_not_tracked():
+def test_a_non_finite_drifted_partition_is_due_but_not_tracked():
     """A partition with a NaN value is still compacted when over the target, but left out of the record."""
     nan = part(9, value=float("nan"))
     result = assess_table(table(), compaction(), obs(partitions=(nan,)), NOW)

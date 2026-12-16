@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from datetime import datetime
 
-    from context.table_maintenance.application.domain.model.shared import DriftedPartition, TableId
+    from context.table_maintenance.application.domain.model.shared import TableId
     from context.table_maintenance.application.domain.model.table import TableName, TableStatus
 
 
@@ -31,7 +31,6 @@ class TablesRepo(Repository[Table]):
         returned table, never the one passed in.
 
         The stored last commit never moves back: an older one, or none, leaves it as stored.
-        The stored over-target partitions are never written: only ``record_over_target_partitions`` does.
         """
 
     @abstractmethod
@@ -42,17 +41,6 @@ class TablesRepo(Repository[Table]):
         once the table is dropped. Nothing else of the table is written, so a caller
         holding an older copy of it cannot put back what another writer stored since. The
         version is neither checked nor moved, so a copy read before this write still saves.
-        """
-
-    @abstractmethod
-    def record_over_target_partitions(self, table_id: TableId, partitions: Sequence[DriftedPartition]) -> bool:
-        """Replace the stored table's over-target partitions; return whether a row matched.
-
-        A row matches when the table exists and is not dropped. It does not say whether the
-        value changed, which a SQL write cannot tell: ``Table.record_over_target_partitions``
-        holds that rule and the caller gates on it. Nothing else of the table is written, so a
-        caller holding an older copy of it cannot put back what another writer stored since.
-        The version is neither checked nor moved, as for ``record_last_commit``.
         """
 
     @abstractmethod

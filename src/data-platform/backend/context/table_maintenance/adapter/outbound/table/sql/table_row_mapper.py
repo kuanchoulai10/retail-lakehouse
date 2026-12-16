@@ -12,7 +12,6 @@ from context.table_maintenance.application.port.outbound.table import (
     AttentionMark,
     ComputeSize,
     DecidedBy,
-    DriftedPartition,
     MaintenanceOperation,
     OperationState,
     PolicyTarget,
@@ -29,8 +28,6 @@ from context.table_maintenance.application.port.outbound.table import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from sqlalchemy import RowMapping
 
 
@@ -125,24 +122,6 @@ def _decode_decided_by(row: RowMapping) -> DecidedBy | None:
     )
 
 
-def encode_over_target_partitions(partitions: Sequence[DriftedPartition]) -> list[dict[str, Any]]:
-    """Return the JSON form of the over-target partitions stored in the tables row."""
-    return [
-        {"spec_id": p.spec_id, "values": list(p.values), "since": IsoDatetimeCodec.encode(p.since)} for p in partitions
-    ]
-
-
-def _decode_over_target_partitions(data: list[dict[str, Any]]) -> tuple[DriftedPartition, ...]:
-    decoded = []
-    for entry in data:
-        since = IsoDatetimeCodec.decode(entry["since"])
-        if since is None:
-            msg = "an over-target partition needs its start time"
-            raise ValueError(msg)
-        decoded.append(DriftedPartition(spec_id=entry["spec_id"], values=tuple(entry["values"]), since=since))
-    return tuple(decoded)
-
-
 def _optional_discovery_policy_id(value: str | None) -> TableDiscoveryPolicyId | None:
     return None if value is None else TableDiscoveryPolicyId(value)
 
@@ -156,7 +135,7 @@ class TableRowMapper:
 
     @staticmethod
     def to_values(table: Table) -> dict[str, Any]:
-        """Return the column values of the aggregate, without the over-target partitions its own write owns."""
+        """Return the column values of the aggregate."""
         return {
             "uuid": table.id.value,
             "catalog": table.name.catalog,
@@ -195,7 +174,6 @@ class TableRowMapper:
             last_committed_at=row["last_committed_at"],
             last_discovered_at=row["last_discovered_at"],
             priority=TablePriority(row["priority"]),
-            over_target_partitions=_decode_over_target_partitions(row["over_target_partitions_json"]),
             version=row["version"],
             discovery_policy_id=_optional_discovery_policy_id(row["discovery_policy_id"]),
             maintenance_policy_id=_optional_maintenance_policy_id(row["maintenance_policy_id"]),

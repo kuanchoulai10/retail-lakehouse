@@ -10,7 +10,6 @@ from pydantic import Field, PositiveInt, model_validator
 from base import AggregateRoot, ReadOnlyMapping
 from context.table_maintenance.application.domain.model.shared import (
     ComputeSize,
-    DriftedPartition,
     MaintenanceOperation,
     PolicyNotAttached,
     TableDiscoveryPolicyId,
@@ -38,8 +37,6 @@ from context.table_maintenance.application.domain.model.table_discovery_policy i
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from context.table_maintenance.application.domain.model.table.applied_policy_ref import (
         AppliedPolicyRef,
     )
@@ -69,10 +66,6 @@ class Table(AggregateRoot[TableId]):
     ``last_discovered``), so a discovery need not save every table it sees. Neither
     is a change of maintenance state, so neither moves ``updated_at``.
 
-    ``over_target_partitions`` holds the partitions the last scheduled plan found over their
-    compaction target, each with the time the first plan saw it over. It is replaced whole by
-    ``record_over_target_partitions`` and does not move ``updated_at`` either.
-
     ``version`` is the stored version the table was read at, 1 for a table never saved
     since its registration. Only the repository moves it: a save made from a copy read at an
     older version is refused, so no writer silently puts back what another one stored since.
@@ -93,7 +86,6 @@ class Table(AggregateRoot[TableId]):
     last_committed_at: datetime | None = None
     last_discovered_at: datetime | None = None
     priority: TablePriority = TablePriority.P3
-    over_target_partitions: tuple[DriftedPartition, ...] = ()
     version: PositiveInt = 1
     discovery_policy_id: TableDiscoveryPolicyId | None = None
     maintenance_policy_id: TableMaintenancePolicyId | None = None
@@ -148,8 +140,8 @@ class Table(AggregateRoot[TableId]):
         return self.status == TableStatus.MANAGED
 
     def operation_state(self, op: MaintenanceOperation) -> OperationState:
-        """Return the state of one operation, empty if never attempted."""
-        return self.operation_states.get(op, OperationState())
+        """Return the state of one operation, empty if never attempted (the rule is ``MaintenanceState``'s)."""
+        return self.maintenance_state().operation_state(op)
 
     def maintenance_state(self) -> MaintenanceState:
         """Return what a reconciliation reads of the table: its status, priority and operation states."""
@@ -258,18 +250,6 @@ class Table(AggregateRoot[TableId]):
         if self.last_committed_at is not None and at <= self.last_committed_at:
             return False
         self.last_committed_at = at
-        return True
-
-    def record_over_target_partitions(self, partitions: Sequence[DriftedPartition]) -> bool:
-        """Replace the partitions held over the target; return whether the record changed.
-
-        An equal record, or any record once the table is dropped, changes nothing. The record is
-        compared as given, so a caller passes it in one fixed order. ``updated_at`` does not move.
-        """
-        record = tuple(partitions)
-        if self.status == TableStatus.DROPPED or record == self.over_target_partitions:
-            return False
-        self.over_target_partitions = record
         return True
 
     def rename(self, name: TableName, now: datetime) -> None:

@@ -9,7 +9,7 @@ from context.table_maintenance.application.domain.model.shared.partition_stats i
 
 
 class PartitionSelection(ValueObject):
-    """Hold which over-target partitions a compaction job takes and which wait for writes to settle.
+    """Hold which drifted partitions a compaction job takes and which wait for writes to settle.
 
     ``selected`` is in the order the job takes them: partitions over the target for the longest wait
     first, oldest ``since`` first, then the rest, most reducible files first. ``waiting`` is most

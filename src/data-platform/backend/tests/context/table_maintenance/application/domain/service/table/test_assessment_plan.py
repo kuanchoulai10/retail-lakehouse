@@ -104,7 +104,7 @@ def plan_of(
         policy,
         observation,
         now,
-        previous_drifted=table.over_target_partitions,
+        previous_drifted=(),
         cooldowns=cooldowns,
     ).plan()
 

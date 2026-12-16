@@ -15,7 +15,6 @@ from context.table_maintenance.adapter.outbound.table.sql import TablesSqlRepo, 
 from context.table_maintenance.adapter.outbound.table_discovery_policy.sql import TableDiscoveryPoliciesSqlRepo
 from context.table_maintenance.application.domain.model.shared import (
     ComputeSize,
-    DriftedPartition,
     MaintenanceOperation,
     PolicyTarget,
     PolicyTargetType,
@@ -248,14 +247,13 @@ def test_the_saved_table_is_read_back_from_its_row(repo: TablesSqlRepo):
     repo.create(_table())
     table = repo.get(TableId("u1"))
     assert table is not None
-    entries = (DriftedPartition(spec_id=0, values=("eu",), since=NOW),)
-    repo.record_over_target_partitions(TableId("u1"), entries)
+    assert repo.record_last_commit(TableId("u1"), NOW) is True
     table.set_priority(TablePriority.P1, NOW)
     saved = repo.update(table)
     assert saved is not table
     assert table.version == 1
     assert saved.priority is TablePriority.P1
-    assert saved.over_target_partitions == entries
+    assert saved.last_committed_at == NOW
     assert repo.update(saved).version == 3
 
 
@@ -265,19 +263,6 @@ def test_record_last_commit_leaves_the_version(repo: TablesSqlRepo):
     earlier = repo.get(TableId("u1"))
     assert earlier is not None
     assert repo.record_last_commit(TableId("u1"), NOW) is True
-    loaded = repo.get(TableId("u1"))
-    assert loaded is not None
-    assert loaded.version == 1
-    assert repo.update(earlier).version == 2
-
-
-def test_record_over_target_partitions_leaves_the_version(repo: TablesSqlRepo):
-    """The narrow over-target write neither checks nor moves the version either."""
-    repo.create(_table())
-    earlier = repo.get(TableId("u1"))
-    assert earlier is not None
-    entries = (DriftedPartition(spec_id=0, values=("eu",), since=NOW),)
-    assert repo.record_over_target_partitions(TableId("u1"), entries) is True
     loaded = repo.get(TableId("u1"))
     assert loaded is not None
     assert loaded.version == 1
@@ -549,17 +534,6 @@ def test_an_attention_mark_without_its_start_time_is_refused(repo: TablesSqlRepo
         repo.get(TableId("u1"))
 
 
-def test_an_over_target_partition_without_its_start_time_is_refused(repo: TablesSqlRepo, engine: Engine):
-    """A stored over-target partition with no start time is refused, naming the missing start time."""
-    repo.create(_table())
-    with engine.begin() as conn:
-        conn.execute(
-            tables_table.update().values(over_target_partitions_json=[{"spec_id": 0, "values": ["a"], "since": None}])
-        )
-    with pytest.raises(ValueError, match="^an over-target partition needs its start time$"):
-        repo.get(TableId("u1"))
-
-
 def test_last_commit_and_last_discovery_round_trip(repo: TablesSqlRepo):
     """A table's last commit and the last discovery stamped when it was dropped are stored and read back."""
     table = _table()
@@ -710,79 +684,6 @@ def test_a_full_update_with_a_newer_last_commit_moves_it(repo: TablesSqlRepo):
     loaded = repo.get(TableId("u1"))
     assert loaded is not None
     assert loaded.last_committed_at == NOW + timedelta(minutes=5)
-
-
-def test_sql_round_trip_of_over_target_partitions(repo: TablesSqlRepo):
-    """An int, a float, a bool, a None and a string with a quote come back equal, with their since."""
-    repo.create(_table())
-    entries = (DriftedPartition(spec_id=0, values=("o'neil", 19700, 1.5, True, None), since=NOW),)
-    assert repo.record_over_target_partitions(TableId("u1"), entries) is True
-    loaded = repo.get(TableId("u1"))
-    assert loaded is not None
-    assert loaded.over_target_partitions == entries
-
-
-def test_recording_the_same_over_target_partitions_again_keeps_them(either_repo: TablesRepo):
-    """The narrow write answers whether a row matched, so a repeat is True and leaves the record as stored."""
-    either_repo.create(_table())
-    entries = (DriftedPartition(spec_id=0, values=("eu",), since=NOW),)
-    assert either_repo.record_over_target_partitions(TableId("u1"), entries) is True
-    assert either_repo.record_over_target_partitions(TableId("u1"), entries) is True
-    loaded = either_repo.get(TableId("u1"))
-    assert loaded is not None
-    assert loaded.over_target_partitions == entries
-
-
-def test_update_keeps_the_stored_over_target_partitions(either_repo: TablesRepo):
-    """Saving a copy read before the record was written keeps the stored record (the copy is a real snapshot)."""
-    either_repo.create(_table())
-    first_read = either_repo.get(TableId("u1"))
-    assert first_read is not None
-    stale = first_read.model_copy(deep=True)
-    entries = (DriftedPartition(spec_id=0, values=("eu",), since=NOW),)
-    either_repo.record_over_target_partitions(TableId("u1"), entries)
-    assert stale.over_target_partitions == ()
-    stale.rename(TableName(catalog="c", namespace="n", table="renamed"), NOW)
-    either_repo.update(stale)
-    loaded = either_repo.get(TableId("u1"))
-    assert loaded is not None
-    assert loaded.name.table == "renamed"
-    assert loaded.over_target_partitions == entries
-
-
-def test_sql_update_does_not_overwrite_a_newer_over_target_record(repo: TablesSqlRepo):
-    """SQL-adapter guarantee: an older read saved after a record was written leaves that record in place."""
-    repo.create(_table())
-    stale = repo.get(TableId("u1"))
-    assert stale is not None
-    entries = (DriftedPartition(spec_id=0, values=("eu",), since=NOW),)
-    repo.record_over_target_partitions(TableId("u1"), entries)
-    stale.record_over_target_partitions(
-        (DriftedPartition(spec_id=0, values=("us",), since=NOW + timedelta(minutes=5)),)
-    )
-    repo.update(stale)
-    loaded = repo.get(TableId("u1"))
-    assert loaded is not None
-    assert loaded.over_target_partitions == entries
-
-
-def test_a_new_table_has_no_over_target_partitions(repo: TablesSqlRepo):
-    """A table created without a record reads as holding none."""
-    repo.create(_table())
-    loaded = repo.get(TableId("u1"))
-    assert loaded is not None
-    assert loaded.over_target_partitions == ()
-
-
-def test_over_target_partitions_of_a_dropped_or_unknown_table_are_not_written(either_repo: TablesRepo):
-    """A dropped table keeps no record and an unknown table is no row, so neither reports a write."""
-    either_repo.create(_table(status=TableStatus.DROPPED))
-    entries = (DriftedPartition(spec_id=0, values=("eu",), since=NOW),)
-    assert either_repo.record_over_target_partitions(TableId("u1"), entries) is False
-    assert either_repo.record_over_target_partitions(TableId("nope"), entries) is False
-    loaded = either_repo.get(TableId("u1"))
-    assert loaded is not None
-    assert loaded.over_target_partitions == ()
 
 
 def test_the_policies_attached_to_a_table_read_back(either_repo: TablesRepo):

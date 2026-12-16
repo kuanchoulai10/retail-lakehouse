@@ -28,6 +28,7 @@ from context.table_maintenance.application.domain.model.table_reconciliation imp
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from context.table_maintenance.application.domain.model.shared import DriftedPartition
     from context.table_maintenance.application.port.outbound.table_reconciliation import TableReconciliationsRepo
 
 _DUE_COMPACTION = MaintenanceRunAssessment(
@@ -62,6 +63,7 @@ def saved_reconciliation(  # noqa: PLR0913
     policy_name: str = "default",
     policy_version: int = 3,
     policy_target: PolicyTarget | None = None,
+    drifted_partitions: Sequence[DriftedPartition] = (),
 ) -> TableReconciliation:
     """Save a reconciliation as a reconcile and its recorded start leave it, and return it.
 
@@ -78,7 +80,7 @@ def saved_reconciliation(  # noqa: PLR0913
         outcome=ReconciliationOutcome.PLANNED if skip_reason is None else ReconciliationOutcome.SKIPPED,
         skip_reason=skip_reason,
         assessments=() if skip_reason is not None else assessments,
-        drifted_partitions=(),
+        drifted_partitions=tuple(drifted_partitions),
         policy_id=TableMaintenancePolicyId(policy_id),
         policy_name=TableMaintenancePolicyName(value=policy_name),
         policy_version=policy_version,

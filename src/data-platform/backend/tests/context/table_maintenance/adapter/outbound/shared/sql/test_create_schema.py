@@ -100,7 +100,6 @@ def test_every_policy_column_references_its_policy_table() -> None:
         ("namespaces", "catalog"),
         ("namespaces", "path_json"),
         ("tables", "priority"),
-        ("tables", "over_target_partitions_json"),
         ("table_maintenance_runs", "priority"),
         ("table_reconciliations", "assessments_json"),
         ("table_reconciliations", "drifted_partitions_json"),
