@@ -296,7 +296,7 @@ def test_a_started_assessment_answers_its_run_id() -> None:
 
 
 def test_a_dry_run_with_due_assessments_has_nothing_to_start() -> None:
-    """A scheduled dry run keeps its due assessments due but starts nothing."""
+    """A dry run that no manual run asked for keeps its due assessments due but has nothing to start."""
     due = (
         MaintenanceRunAssessment(operation=MaintenanceOperation.REWRITE_DATA_FILES, reason=AssessmentReason.DRIFTED),
     )

@@ -21,7 +21,7 @@ export interface TableReconciliationApiResponse {
   dry_run: boolean;
   /** `planned` when the table was assessed, `skipped` when it was not. */
   outcome: string;
-  /** What became of the start of the maintenance plan: `pending` while its runs are being started, then `started`, `start_failed` or `not_started` (given up before its start); `nothing_to_start` when no assessment is due, a scheduled pass is a dry run, or the table was skipped. */
+  /** What became of the start of the maintenance plan: `pending` while its runs are being started, then `started`, `start_failed` or `not_started` (given up before its start); `nothing_to_start` when no assessment is due, the policy is a dry run and no manual run asked for the operations, or the table was skipped. */
   plan_start: string;
   /** Whether the policy has been deleted since. */
   policy_deleted: boolean;

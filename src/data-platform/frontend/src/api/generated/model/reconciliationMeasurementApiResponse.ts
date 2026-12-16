@@ -13,7 +13,7 @@ export interface ReconciliationMeasurementApiResponse {
   comparison: string | null;
   /** What was measured, such as `reducible_files` or `small_manifests`. */
   key: string;
-  /** Whether the comparison holds, which makes the operation drifted; null for context. */
+  /** Whether the comparison holds, which marks the measurement as past its target (the reason may still be held back or waiting); null for context. */
   met: boolean | null;
   /** The value the reconciliation observed, in `unit`. */
   observed: number;

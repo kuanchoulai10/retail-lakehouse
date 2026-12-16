@@ -22,7 +22,10 @@ class ReconciliationMeasurementApiResponse(BaseModel):
         description="How the observed value is compared with the threshold (`>=`, `>`, `<`, `<=`); null for context."
     )
     met: bool | None = Field(
-        description="Whether the comparison holds, which makes the operation drifted; null for context."
+        description=(
+            "Whether the comparison holds, which marks the measurement as past its target (the reason may still "
+            "be held back or waiting); null for context."
+        )
     )
 
 
@@ -107,7 +110,8 @@ class TableReconciliationApiResponse(BaseModel):
         description=(
             "What became of the start of the maintenance plan: `pending` while its runs are being started, then "
             "`started`, `start_failed` or `not_started` (given up before its start); `nothing_to_start` when "
-            "no assessment is due, a scheduled pass is a dry run, or the table was skipped."
+            "no assessment is due, the policy is a dry run and no manual run asked for the operations, or the "
+            "table was skipped."
         )
     )
     policy_id: str = Field(description="The mp- id of the maintenance policy the reconciliation used.")
