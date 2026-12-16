@@ -86,7 +86,7 @@ def _delete_if_present(api: httpx.Client, path: str) -> None:
 
 
 def test_the_partition_selection_settings_are_the_deployed_ones(platform: PlatformApi, settings: E2eSettings):
-    """Partition selection sits between the cooldowns and discovery, showing every value the worker was given.
+    """Partition selection sits before the reconciliation records, showing every value the worker was given.
 
     The worker runs the backend's default for what its settings file leaves out, so under the default
     profile only the group's keys are compared; the e2e profile sets two of its values.
@@ -97,6 +97,7 @@ def test_the_partition_selection_settings_are_the_deployed_ones(platform: Platfo
         "compute_sizes",
         "cooldown_and_backoff",
         "partition_selection",
+        "reconciliation_records",
         "discovery",
     ]
     [selection] = [group for group in groups if group["key"] == "partition_selection"]
