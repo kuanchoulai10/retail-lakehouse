@@ -78,9 +78,11 @@ def assess_maintenance(
     block alone makes it due, ``run_cooldown_elapsed``, and the platform interval holds it back. An
     operation marked as needing attention is ``needs_manual_intervention`` (with the mark's reason),
     whatever its cooldown; a mark set under an earlier applicable policy is lifted by the caller, not
-    ignored here. Any other operation still inside the platform's cooldown (``cooldowns``) since its last
-    run is ``in_run_cooldown``, or ``in_failure_backoff`` when its last runs failed: the backoff
-    doubles the cooldown per consecutive failure up to ``cooldowns.failure_backoff_cap``. Every
+    ignored here. A cooldown holds back only an operation that would otherwise run or wait for writes: one
+    still inside the platform's cooldown (``cooldowns``) since its last run is ``in_run_cooldown``, or
+    ``in_failure_backoff`` when its last runs failed, while one at its desired state stays
+    ``at_desired_state``. The backoff doubles the cooldown per consecutive failure up to
+    ``cooldowns.failure_backoff_cap``. Every
     operation in the policy carries its last run and failed runs in a row as evidence.
 
     A compaction per partition takes only the drifted partitions that ``partition_selection``
@@ -144,7 +146,7 @@ def _assess(
             ),
             tracked,
         )
-    if state.last_attempt_at is None:
+    if state.last_attempt_at is None or assessment.reason == AssessmentReason.AT_DESIRED_STATE:
         return assessment, tracked
     next_eligible_at = state.last_attempt_at + state.effective_cooldown(
         cooldowns.for_operation(op), cooldowns.failure_backoff_cap

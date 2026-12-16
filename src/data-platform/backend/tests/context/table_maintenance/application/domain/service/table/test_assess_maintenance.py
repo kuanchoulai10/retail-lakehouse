@@ -845,3 +845,13 @@ def test_all_partitions_waiting_gives_the_latest_write_among_them():
     assert a.last_written_at == max(p.last_written_at for p in waiting if p.last_written_at is not None)
     selected = _compaction_of(assess_maintenance(table(), compaction(), obs(partitions=(part(9),)), NOW))
     assert selected.last_written_at is None
+
+
+def test_an_operation_at_its_desired_state_inside_its_cooldown_is_at_desired_state():
+    """A cooldown holds back only a run that would be due: an operation at its desired state says so."""
+    last = NOW - timedelta(minutes=10)
+    for failures, reason in ((0, "success"), (2, "failures")):
+        t = _with_state(Op.REWRITE_DATA_FILES, OperationState(last_attempt_at=last, consecutive_failures=failures))
+        a = assess(t, obs(partitions=(part(5),)), Op.REWRITE_DATA_FILES, compaction(per=CompactionUnit.TABLE))
+        assert (a.reason, a.next_eligible_at, a.planned) == (AssessmentReason.AT_DESIRED_STATE, None, None), reason
+        assert (a.last_run_at, a.consecutive_failures) == (last, failures)
