@@ -969,7 +969,10 @@ def test_give_up_waits_for_a_cancelled_child_that_is_still_running():
     async def scenario(h: Harness) -> None:
         await h.start()
         first = await h.in_flight()
-        await h.env.sleep(OPERATION_BUDGET + timedelta(hours=3))
+        # Twelve lookups, ending halfway to the next: once the sleep returns, the test server's clock
+        # runs in real time, so a lookup timer due a few milliseconds later would fire while the
+        # child's report is handled, and the test server refuses the cancel of a timer that just fired.
+        await h.env.sleep(OPERATION_BUDGET + 12 * CANCEL_GRACE + CANCEL_GRACE / 2)
         state = await h.settle()
         assert state["in_flight_run_ids"] == first
         assert len(h.plans.requests) == 1
