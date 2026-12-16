@@ -256,7 +256,9 @@ def test_a_manual_request_runs_the_four_operations_of_one_plan(
     reconciliations = platform.get(f"/v1/tables/{uuid}/reconciliations")
     assert any(
         record["wake_reasons"].get("manual_run", 0) >= 1
-        and sorted((o["operation"], o["run_id"]) for o in record["operations"] if o["result"] == "started") == started
+        and (record["plan_start"], record["dry_run"]) == ("started", True)
+        and sorted((a["operation"], a["run_id"]) for a in record["assessments"] if a["run_id"] is not None) == started
+        and {a["reason"] for a in record["assessments"]} == {"manually_requested"}
         for record in reconciliations
     ), f"no reconciliation links the manual runs {started}"
     for record in reconciliations:

@@ -185,6 +185,7 @@ def test_a_reconciliation_records_why_it_ran_and_under_which_policy(
     }
     assert _save(platform, nearer, expiry_only)["version"] == 3
     latest = _record(platform, table_uuid, f"a policy_changed record of {nearer} v3", changed_to(3))
-    [compaction] = [operation for operation in latest["operations"] if operation["operation"] == "rewrite_data_files"]
-    assert (compaction["result"], compaction["run_id"]) == ("off", None)
+    [compaction] = [a for a in latest["assessments"] if a["operation"] == "rewrite_data_files"]
+    assert (compaction["reason"], compaction["due"], compaction["run_id"]) == ("not_in_policy", False, None)
+    assert (latest["plan_start"], latest["drifted_partitions"]) == ("nothing_to_start", []), latest
     assert [run for run in platform.runs(table_uuid) if run["operation"] == "rewrite_data_files"] == []

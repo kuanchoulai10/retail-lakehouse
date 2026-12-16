@@ -130,8 +130,12 @@ def test_a_compaction_across_two_specs_records_one_entry_per_spec(
     last_write = datetime.fromtimestamp(newest.timestamp_ms / 1000, UTC)
 
     time.sleep(max(0.0, (last_write + timedelta(seconds=quiet) - datetime.now(UTC)).total_seconds() + 2))
-    compaction = next(o for o in reconcile_now(platform, uuid)["operations"] if o["operation"] == "rewrite_data_files")
-    assert compaction["result"] == "started", compaction
+    record = reconcile_now(platform, uuid)
+    compaction = next(a for a in record["assessments"] if a["operation"] == "rewrite_data_files")
+    assert (compaction["reason"], record["plan_start"]) == ("drifted", "started"), record
+    assert compaction["run_id"] is not None, compaction
+    drifted = sorted((p["spec_id"], len(p["values"])) for p in record["drifted_partitions"])
+    assert drifted == [(0, 2)] * 4 + [(1, 1)], record["drifted_partitions"]
     run = wait_until(
         lambda: _ended(platform, uuid, compaction["run_id"]),
         timeout=RUN_TIMEOUT_SECONDS,

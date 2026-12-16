@@ -68,8 +68,15 @@ def _at(text: str) -> datetime:
 
 
 def _compaction(record: dict) -> dict:
-    [found] = [operation for operation in record["operations"] if operation["operation"] == "rewrite_data_files"]
-    return found
+    """Return the compaction's assessment, with the record's plan start beside it."""
+    [found] = [assessment for assessment in record["assessments"] if assessment["operation"] == "rewrite_data_files"]
+    return found | {"plan_start": record["plan_start"]}
+
+
+def _started(compaction: dict) -> bool:
+    """Tell whether the compaction was drifted and its run started."""
+    started = (compaction["reason"], compaction["plan_start"]) == ("drifted", "started")
+    return started and compaction["run_id"] is not None
 
 
 def _selection(operation: dict) -> tuple[int, ...]:
@@ -143,12 +150,12 @@ def test_a_quiet_partition_goes_first_and_a_written_one_after_the_longest_wait(
     cleanup.push("stop the writes to hot", writer.stop)
 
     first = reconcile_now(platform, uuid)
-    assert _compaction(first)["result"] == "waiting_for_writes", first
+    assert (_compaction(first)["reason"], first["plan_start"]) == ("waiting_for_writes", "nothing_to_start"), first
     assert _selection(_compaction(first)) == (2, 0, 2), _compaction(first)
 
     time.sleep(max(0.0, (cold_written + quiet - datetime.now(UTC)).total_seconds() + 2))
     cold = _compaction(reconcile_now(platform, uuid))
-    assert cold["result"] == "started", cold
+    assert _started(cold), cold
     assert _selection(cold) == (2, 1, 1), cold
     cold_run = wait_until(
         lambda: _ended(platform, uuid, cold["run_id"]),
@@ -162,8 +169,9 @@ def test_a_quiet_partition_goes_first_and_a_written_one_after_the_longest_wait(
     def hot_started() -> dict:
         record = reconcile_now(platform, uuid)
         operation = _compaction(record)
-        if operation["result"] != "started":
-            raise AssertionError(f"compaction {operation['result']} until {operation['next_eligible_at']}")
+        if not _started(operation):
+            reason, plan, until = operation["reason"], operation["plan_start"], operation["next_eligible_at"]
+            raise AssertionError(f"compaction {reason}, plan {plan}, until {until}")
         return record | {"compaction": operation}
 
     hot = wait_until(hot_started, timeout=longest.total_seconds() + 300, interval=20, what=f"hot compacted in {uuid}")

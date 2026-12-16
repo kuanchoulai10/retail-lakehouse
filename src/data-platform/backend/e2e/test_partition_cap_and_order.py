@@ -2,14 +2,16 @@
 
 The table is partitioned by ``region``; 13 appends leave ``rNN`` with ``NN + 1`` files, so the 11
 partitions ``r02`` to ``r12`` are over a target of one reducible file. Right after the writes a
-check waits for them to settle, until the quiet period after ``r02``'s last write, the earliest.
-Once every partition is quiet, one check starts a compaction of ``r03`` to ``r12`` (the cap leaves
-``r02`` out without counting it as waiting) and, the snapshots being old enough by then, an expiry
-after it. The policy turns partial progress off: with it, Iceberg commits each partition on its own
-from several threads, and a commit that loses the race too often is dropped while the procedure
-still succeeds, which is not what this scenario checks. The next check compacts ``r02``; one
-inside the compaction cooldown starts nothing (the expiry usually outlasts that cooldown, so the
-check after it may start ``r02`` at once).
+check waits for them to settle, until the quiet period after ``r02``'s last write, the earliest,
+and records the 11 drifted partitions with since when. Once every partition is quiet, one check
+starts a compaction of ``r03`` to ``r12`` (the cap leaves ``r02`` out without counting it as
+waiting) and, the snapshots being old enough by then, an expiry after it. The policy turns partial
+progress off: with it, Iceberg commits each partition on its own from several threads, and a
+commit that loses the race too often is dropped while the procedure still succeeds, which is not
+what this scenario checks. The next check finds the expiry at its desired state and ``r02`` the
+only drifted partition, still with its first since, and compacts it; one inside the compaction
+cooldown starts nothing (the expiry usually outlasts that cooldown, so the check after it may
+start ``r02`` at once).
 """
 
 from __future__ import annotations
@@ -75,8 +77,14 @@ def _at(text: str) -> datetime:
 
 
 def _operation(record: dict, name: str) -> dict:
-    [found] = [operation for operation in record["operations"] if operation["operation"] == name]
+    [found] = [assessment for assessment in record["assessments"] if assessment["operation"] == name]
     return found
+
+
+def _drifted(record: dict) -> dict[str, datetime]:
+    """Return each drifted partition of the one spec by its region, with since when it has been drifted."""
+    assert {partition["spec_id"] for partition in record["drifted_partitions"]} <= {0}, record["drifted_partitions"]
+    return {partition["values"][0]: _at(partition["since"]) for partition in record["drifted_partitions"]}
 
 
 def _measured(operation: dict) -> dict[str, int]:
@@ -148,18 +156,25 @@ def test_a_compaction_takes_the_ten_partitions_with_most_files_and_the_rest_next
 
     waiting = reconcile_now(platform, uuid)
     compaction = _operation(waiting, "rewrite_data_files")
-    assert compaction["result"] == "waiting_for_writes", compaction
+    assert (compaction["reason"], waiting["plan_start"]) == ("waiting_for_writes", "nothing_to_start"), waiting
     assert {key: _measured(compaction)[key] for key in SELECTION} == dict(zip(SELECTION, (11, 0, 11), strict=True))
     r02_quiet = _committed_at(appends[2]) + quiet
     assert abs((_at(compaction["next_eligible_at"]) - r02_quiet).total_seconds()) <= 2, (compaction, r02_quiet)
+    last_write = _committed_at(appends[-1])
+    assert abs((_at(compaction["last_written_at"]) - last_write).total_seconds()) <= 2, (compaction, last_write)
+    drifted = _drifted(waiting)
+    assert sorted(drifted) == REGIONS[1:], drifted
+    assert all(since <= _at(waiting["reconciled_at"]) for since in drifted.values()), drifted
     assert {run["run_id"] for run in platform.runs(uuid)} == before, "a run started while the writes settled"
     metrics_before = platform.get(f"/v1/tables/{uuid}/metrics/current")["metrics"]
 
-    _sleep_until(_committed_at(appends[-1]) + quiet)
+    _sleep_until(last_write + quiet)
     started = reconcile_now(platform, uuid)
     compaction, expiry = _operation(started, "rewrite_data_files"), _operation(started, "expire_snapshots")
-    assert (compaction["result"], expiry["result"]) == ("started", "started"), started
+    assert (compaction["reason"], expiry["reason"], started["plan_start"]) == ("drifted", "drifted", "started"), started
     assert {key: _measured(compaction)[key] for key in SELECTION} == dict(zip(SELECTION, (11, 10, 0), strict=True))
+    assert _drifted(started) == drifted, "a drifted partition lost its since"
+    assert None not in (compaction["run_id"], expiry["run_id"]), started
     assert compaction["run_id"] != expiry["run_id"]
     runs = wait_until(
         lambda: _ended(platform, uuid, [compaction["run_id"], expiry["run_id"]]),
@@ -180,15 +195,21 @@ def test_a_compaction_takes_the_ten_partitions_with_most_files_and_the_rest_next
     ended = _at(by_operation["rewrite_data_files"]["attempts"][-1]["finished_at"])
     cooldown = timedelta(seconds=waits["maintenance_rewrite_data_files_cooldown_seconds"])
     after = reconcile_now(platform, uuid)
-    assert _operation(after, "expire_snapshots")["result"] == "cooling_down", after
+    expired = _operation(after, "expire_snapshots")
+    assert (expired["reason"], _measured(expired)["expirable_snapshots"]) == ("at_desired_state", 0), after
+    assert _drifted(after) == {"r02": drifted["r02"]}, "r02 lost its since, or a compacted partition stayed drifted"
     rest = _operation(after, "rewrite_data_files")
-    if rest["result"] == "cooling_down":
+    if rest["reason"] == "in_run_cooldown":
+        assert after["plan_start"] == "nothing_to_start", after
         assert abs((_at(rest["next_eligible_at"]) - (ended + cooldown)).total_seconds()) <= 30, (rest, ended)
         _sleep_until(_at(rest["next_eligible_at"]))
-        rest = _operation(reconcile_now(platform, uuid), "rewrite_data_files")
+        later = reconcile_now(platform, uuid)
+        rest = _operation(later, "rewrite_data_files") | {"plan_start": later["plan_start"]}
     else:
         assert _at(after["reconciled_at"]) >= ended + cooldown, "the cooldown let a compaction start inside it"
-    assert rest["result"] == "started", rest
+        rest = rest | {"plan_start": after["plan_start"]}
+    assert (rest["reason"], rest["plan_start"]) == ("drifted", "started"), rest
+    assert rest["run_id"] is not None, rest
     metrics_after = platform.get(f"/v1/tables/{uuid}/metrics/current")["metrics"]
     assert metrics_after["data_files"] < metrics_before["data_files"], (metrics_before, metrics_after)
     assert metrics_after["reducible_files"] < metrics_before["reducible_files"], (metrics_before, metrics_after)

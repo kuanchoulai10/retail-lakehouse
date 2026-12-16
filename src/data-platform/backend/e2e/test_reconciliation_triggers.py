@@ -145,8 +145,9 @@ def test_checks_follow_the_schedule_and_the_commit_window(
     assert opened <= _at(committed["reconciled_at"]) <= opened + timedelta(seconds=EVENT_LATENCY_SECONDS), committed
     assert committed["wake_reasons"]["catalog_commit"] == 10, committed["wake_reasons"]
     assert committed["dry_run"] is True
-    [compaction] = [o for o in committed["operations"] if o["operation"] == "rewrite_data_files"]
-    assert (compaction["result"], compaction["run_id"]) == ("would_start", None), compaction
+    [compaction] = [a for a in committed["assessments"] if a["operation"] == "rewrite_data_files"]
+    assert (compaction["reason"], compaction["due"], compaction["run_id"]) == ("drifted", True, None), compaction
+    assert committed["plan_start"] == "nothing_to_start", committed
     wait_until(
         lambda: datetime.now(UTC) > opened + timedelta(seconds=COMMIT_WINDOW_SECONDS) or None,
         timeout=COMMIT_WINDOW_SECONDS * 3,
