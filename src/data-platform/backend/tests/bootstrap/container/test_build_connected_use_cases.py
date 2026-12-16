@@ -105,6 +105,25 @@ def test_the_planner_reads_the_cooldowns_the_settings_say(tmp_path):
     assert planner._cooldowns == expected  # noqa: SLF001
 
 
+def test_the_planner_reads_the_reconciliation_retention_the_settings_say(tmp_path):
+    """The planner keeps reconciliations for the retention the worker and the api are given."""
+    settings = sqlite_settings(maintenance={"reconciliation_retention_seconds": 7200})
+    settings.database.sqlite.path = str(tmp_path / "tm.db")
+
+    async def connect(_temporal: TemporalSettings):
+        return MagicMock(name="client")
+
+    bridge = AsyncLoopBridge()
+    try:
+        use_cases = build_connected_use_cases(settings, bridge, connect=connect, k8s_api_factory=MagicMock)
+    finally:
+        bridge.close()
+
+    planner = use_cases.reconcile_table
+    assert isinstance(planner, ReconcileTableService)
+    assert planner._retention == timedelta(hours=2)  # noqa: SLF001
+
+
 def test_the_planner_reads_the_partition_selection_the_settings_say(tmp_path):
     """The planner reads the partition selection the worker and the api are given."""
     settings = sqlite_settings(maintenance={"compaction_quiet_seconds": 0})
