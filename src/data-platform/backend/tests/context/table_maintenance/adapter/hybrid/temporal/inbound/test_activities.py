@@ -223,7 +223,7 @@ def _full_plan() -> PlanTableMaintenanceUseCaseOutput:
         checks=(
             PlanTableMaintenanceUseCaseOutput.Check(
                 operation="rewrite_data_files",
-                verdict="due",
+                reason="drifted",
                 measurements=(
                     PlanTableMaintenanceUseCaseOutput.Measurement(
                         key="small_files", observed=40, unit="files", threshold=10, comparison="gte", met=True
@@ -236,9 +236,11 @@ def _full_plan() -> PlanTableMaintenanceUseCaseOutput:
             ),
             PlanTableMaintenanceUseCaseOutput.Check(
                 operation="expire_snapshots",
-                verdict="cooling_down",
+                reason="in_failure_backoff",
                 measurements=(),
                 next_eligible_at=datetime(2026, 10, 24, 7, 0, tzinfo=UTC),
+                last_run_at=datetime(2026, 10, 24, 5, 0, tzinfo=UTC),
+                consecutive_failures=1,
             ),
         ),
         policy_id=GOLD_POLICY_ID,
@@ -279,7 +281,7 @@ def test_plan_payload_keeps_every_field_of_a_full_plan():
         "checks": [
             {
                 "operation": "rewrite_data_files",
-                "verdict": "due",
+                "reason": "drifted",
                 "measurements": [
                     {
                         "key": "small_files",
@@ -299,12 +301,20 @@ def test_plan_payload_keeps_every_field_of_a_full_plan():
                     },
                 ],
                 "next_eligible_at": None,
+                "last_run_at": None,
+                "consecutive_failures": 0,
+                "intervention_reason": None,
+                "last_written_at": None,
             },
             {
                 "operation": "expire_snapshots",
-                "verdict": "cooling_down",
+                "reason": "in_failure_backoff",
                 "measurements": [],
                 "next_eligible_at": "2026-10-24T07:00:00+00:00",
+                "last_run_at": "2026-10-24T05:00:00+00:00",
+                "consecutive_failures": 1,
+                "intervention_reason": None,
+                "last_written_at": None,
             },
         ],
         "policy_id": GOLD_POLICY_ID,
@@ -354,7 +364,7 @@ def test_plan_checks_come_back_into_the_record_input_unchanged():
     assert request.checks == (
         {
             "operation": "rewrite_data_files",
-            "verdict": "due",
+            "reason": "drifted",
             "measurements": [
                 {
                     "key": "small_files",
@@ -374,12 +384,20 @@ def test_plan_checks_come_back_into_the_record_input_unchanged():
                 },
             ],
             "next_eligible_at": None,
+            "last_run_at": None,
+            "consecutive_failures": 0,
+            "intervention_reason": None,
+            "last_written_at": None,
         },
         {
             "operation": "expire_snapshots",
-            "verdict": "cooling_down",
+            "reason": "in_failure_backoff",
             "measurements": [],
             "next_eligible_at": "2026-10-24T07:00:00+00:00",
+            "last_run_at": "2026-10-24T05:00:00+00:00",
+            "consecutive_failures": 1,
+            "intervention_reason": None,
+            "last_written_at": None,
         },
     )
     assert (request.policy_id, request.policy_version, request.policy_target) == (
@@ -401,7 +419,7 @@ def _measured_plan() -> PlanTableMaintenanceUseCaseOutput:
         checks=(
             PlanTableMaintenanceUseCaseOutput.Check(
                 operation="rewrite_data_files",
-                verdict="due",
+                reason="drifted",
                 measurements=(
                     PlanTableMaintenanceUseCaseOutput.Measurement(
                         key="small_files", observed=40, unit="count", threshold=10, comparison=">=", met=True
@@ -414,7 +432,7 @@ def _measured_plan() -> PlanTableMaintenanceUseCaseOutput:
             ),
             PlanTableMaintenanceUseCaseOutput.Check(
                 operation="expire_snapshots",
-                verdict="cooling_down",
+                reason="in_run_cooldown",
                 measurements=(),
                 next_eligible_at=datetime(2026, 10, 24, 7, 0, tzinfo=UTC),
             ),
@@ -552,7 +570,7 @@ def test_plan_passes_the_manual_priority_and_defaults_to_none():
 
 CHECK = {
     "operation": "rewrite_data_files",
-    "verdict": "due",
+    "reason": "drifted",
     "measurements": [],
     "next_eligible_at": None,
 }

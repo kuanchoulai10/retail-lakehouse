@@ -91,10 +91,10 @@ TRIGGER_KEY = SearchAttributeKey.for_keyword("MaintenanceTrigger")
 CLOSING_BOUND = TableMaintenanceActivityPolicy().worst_case()
 
 
-def _check(operation: str, verdict: str = "due") -> dict[str, Any]:
+def _check(operation: str, reason: str = "drifted") -> dict[str, Any]:
     return {
         "operation": operation,
-        "verdict": verdict,
+        "reason": reason,
         "measurements": [],
         "next_eligible_at": None,
     }
@@ -1120,7 +1120,7 @@ def test_timer_wake_records_schedule():
         assert record["dry_run"] is False
         assert record["status"] == "planned"
         assert record["skip_reason"] is None
-        assert record["checks"] == [_check(COMPACTION, "not_needed")]
+        assert record["checks"] == [_check(COMPACTION, "at_desired_state")]
         assert record["run_ids"] == {}
         assert record["run_start_failed"] is False
         assert record["policy_id"] == NIGHTLY_POLICY_ID
@@ -1128,7 +1128,7 @@ def test_timer_wake_records_schedule():
         assert record["policy_version"] == 4
         assert record["policy_target"] == {"type": "catalog", "path": ["prod"]}
 
-    _run(scenario, script=lambda _: {**_planned(), "checks": [_check(COMPACTION, "not_needed")]})
+    _run(scenario, script=lambda _: {**_planned(), "checks": [_check(COMPACTION, "at_desired_state")]})
 
 
 def test_three_catalog_commits_during_a_run_are_recorded_after_it_finishes():

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
     from base import EntityId
     from context.table_maintenance.application.port.outbound.table import (
-        OverTargetPartition,
+        DriftedPartition,
         Table,
         TableId,
         TableName,
@@ -121,7 +121,7 @@ class TablesSqlRepo(TablesRepo):
         with self._engine.begin() as conn:
             return conn.execute(stmt).rowcount == 1
 
-    def record_over_target_partitions(self, table_id: TableId, partitions: Sequence[OverTargetPartition]) -> bool:
+    def record_over_target_partitions(self, table_id: TableId, partitions: Sequence[DriftedPartition]) -> bool:
         """Write only the over-target partitions, when the table exists and is not dropped."""
         stmt = (
             update(t)

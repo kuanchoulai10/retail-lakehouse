@@ -5,14 +5,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from context.table_maintenance.application.domain.model.shared import (
+    AssessmentReason,
+    DriftedPartition,
     MaintenanceAssessment,
     MaintenanceOperation,
     Measurement,
     MeasurementComparison,
     MeasurementUnit,
     OperationAssessment,
-    OperationVerdict,
-    OverTargetPartition,
     PlannedOperation,
     SizeSource,
     TableObservation,
@@ -43,8 +43,8 @@ from context.table_maintenance.application.domain.service.table.compute_reducibl
 from context.table_maintenance.application.domain.service.table.select_compaction_partitions import (
     select_compaction_partitions,
 )
-from context.table_maintenance.application.domain.service.table.track_over_target_partitions import (
-    track_over_target_partitions,
+from context.table_maintenance.application.domain.service.table.track_drifted_partitions import (
+    track_drifted_partitions,
 )
 
 if TYPE_CHECKING:
@@ -69,24 +69,27 @@ def assess_maintenance(
     cooldowns: OperationCooldowns = DEFAULT_OPERATION_COOLDOWNS,
     partition_selection: PartitionSelectionSettings = DEFAULT_PARTITION_SELECTION_SETTINGS,
 ) -> MaintenanceAssessment:
-    """Evaluate every operation of a table against a policy's target state, regardless of the table's status.
+    """Make one maintenance run assessment per operation of a table against a policy, regardless of the table's status.
 
-    An operation whose block the policy leaves out is disabled. Compaction, manifest rewriting and
-    snapshot expiry are due when the table is off their target: more reducible files or small
-    manifests than ``at_most``, or any snapshot outside the retention. Orphan file removal has no
-    target the platform can measure, so its block alone makes it due and the platform interval holds
-    it back. An operation marked as needing attention is never due, whatever its cooldown; a mark set
-    under an earlier applicable policy is lifted by the plan, not ignored here. The cooldown is the
-    platform's (``cooldowns``); the failure backoff doubles it per consecutive failure up to
-    ``cooldowns.failure_backoff_cap``.
+    An operation whose block the policy leaves out is ``not_in_policy``. Compaction, manifest
+    rewriting and snapshot expiry are ``drifted`` when the table is off their desired state: more
+    reducible files or small manifests than ``at_most``, or any snapshot outside the retention, and
+    ``at_desired_state`` otherwise. Orphan file removal has nothing the platform can measure, so its
+    block alone makes it due, ``run_cooldown_elapsed``, and the platform interval holds it back. An
+    operation marked as needing attention is ``needs_manual_intervention`` (with the mark's reason),
+    whatever its cooldown; a mark set under an earlier applicable policy is lifted by the caller, not
+    ignored here. Any other operation still inside the platform's cooldown (``cooldowns``) since its last
+    run is ``in_run_cooldown``, or ``in_failure_backoff`` when its last runs failed: the backoff
+    doubles the cooldown per consecutive failure up to ``cooldowns.failure_backoff_cap``. Every
+    operation in the policy carries its last run and failed runs in a row as evidence.
 
-    A compaction per partition takes only the partitions over the target that
-    ``partition_selection`` allows: those over the target for the longest wait first (oldest first), then
-    the most reducible files first, at most ``partitions_per_job``,
-    leaving out those still being written (see ``select_compaction_partitions``). When every
-    partition over the target is still being written, the compaction is ``WAITING_FOR_WRITES``.
-    The assessment also returns the partitions over the target with since when, whatever
-    the compaction's verdict, so the plan can record them.
+    A compaction per partition takes only the drifted partitions that ``partition_selection``
+    allows: those drifted for the longest wait first (oldest first), then the most reducible files
+    first, at most ``partitions_per_job``, leaving out those still being written (see
+    ``select_compaction_partitions``). When every drifted partition is still being written, the
+    compaction is ``waiting_for_writes``, with the latest write among them. The assessment also
+    returns the drifted partitions with since when, whatever the compaction's reason, so the caller
+    can record them.
     """
     assessed = [
         _assess(op, table, policy, observation, now, cooldowns, partition_selection)
@@ -95,7 +98,7 @@ def assess_maintenance(
     return MaintenanceAssessment(
         operations=tuple(assessment for assessment, _ in assessed),
         # Only the compaction tracks partitions, so at most one operation returns a non-empty tuple.
-        over_target_partitions=next((tracked for _, tracked in assessed if tracked), ()),
+        drifted_partitions=next((tracked for _, tracked in assessed if tracked), ()),
     )
 
 
@@ -107,27 +110,38 @@ def _assess(
     now: datetime,
     cooldowns: OperationCooldowns,
     partition_selection: PartitionSelectionSettings,
-) -> tuple[OperationAssessment, tuple[OverTargetPartition, ...]]:
-    """Return the assessment of one operation and the over-target partitions it tracked.
+) -> tuple[OperationAssessment, tuple[DriftedPartition, ...]]:
+    """Return the assessment of one operation and the drifted partitions it tracked.
 
-    The tracked partitions leave ``_measure`` beside the assessment, so the needs-attention and
-    cooldown overrides below cannot drop them.
+    The tracked partitions leave ``_measure`` beside the assessment, so the needs-manual-intervention
+    and cooldown overrides below cannot drop them. Only a waiting compaction keeps ``last_written_at``.
     """
     if policy.spec_for(op) is None:
-        return OperationAssessment(operation=op, verdict=OperationVerdict.DISABLED), ()
+        return OperationAssessment(operation=op, reason=AssessmentReason.NOT_IN_POLICY), ()
     measured, planned, tracked = _measure(op, table, policy, observation, now, partition_selection)
-    waiting = measured.verdict == OperationVerdict.WAITING_FOR_WRITES
-    if op == MaintenanceOperation.REMOVE_ORPHAN_FILES or (not waiting and any_condition_holds(measured.measurements)):
+    state = table.operation_state(op)
+    measured = measured.with_changes(last_run_at=state.last_attempt_at, consecutive_failures=state.consecutive_failures)
+    waiting = measured.reason == AssessmentReason.WAITING_FOR_WRITES
+    if op == MaintenanceOperation.REMOVE_ORPHAN_FILES:
         assessment = measured.with_changes(
-            verdict=OperationVerdict.DUE,
+            reason=AssessmentReason.RUN_COOLDOWN_ELAPSED, planned=PlannedOperation(operation=op)
+        )
+    elif not waiting and any_condition_holds(measured.measurements):
+        assessment = measured.with_changes(
+            reason=AssessmentReason.DRIFTED,
             planned=PlannedOperation(operation=op) if planned is None else planned,
         )
     else:
         assessment = measured
-    state = table.operation_state(op)
     if state.attention is not None:
         return (
-            assessment.with_changes(verdict=OperationVerdict.NEEDS_ATTENTION, next_eligible_at=None, planned=None),
+            assessment.with_changes(
+                reason=AssessmentReason.NEEDS_MANUAL_INTERVENTION,
+                intervention_reason=state.attention.reason,
+                next_eligible_at=None,
+                last_written_at=None,
+                planned=None,
+            ),
             tracked,
         )
     if state.last_attempt_at is None:
@@ -137,12 +151,9 @@ def _assess(
     )
     if now >= next_eligible_at:
         return assessment, tracked
+    held = AssessmentReason.IN_FAILURE_BACKOFF if state.consecutive_failures > 0 else AssessmentReason.IN_RUN_COOLDOWN
     return (
-        assessment.with_changes(
-            verdict=OperationVerdict.COOLDOWN,
-            next_eligible_at=next_eligible_at,
-            planned=None,
-        ),
+        assessment.with_changes(reason=held, next_eligible_at=next_eligible_at, last_written_at=None, planned=None),
         tracked,
     )
 
@@ -154,7 +165,7 @@ def _measure(
     observation: TableObservation,
     now: datetime,
     partition_selection: PartitionSelectionSettings,
-) -> tuple[OperationAssessment, PlannedOperation | None, tuple[OverTargetPartition, ...]]:
+) -> tuple[OperationAssessment, PlannedOperation | None, tuple[DriftedPartition, ...]]:
     """Return the not-due assessment with its measurements, the operation to plan if due, and the tracked partitions.
 
     A planned operation of None means the whole table. Only a compaction per partition tracks partitions.
@@ -167,12 +178,12 @@ def _measure(
         case MaintenanceOperation.EXPIRE_SNAPSHOTS if policy.expire_snapshots is not None:
             return _measure_snapshots(policy.expire_snapshots, observation, now), None, ()
         case MaintenanceOperation.REMOVE_ORPHAN_FILES:
-            # No target the platform can measure: nothing to compare, the block alone makes it due.
-            return OperationAssessment(operation=op, verdict=OperationVerdict.NOT_DUE), None, ()
+            # Nothing the platform can measure: nothing to compare, the block alone makes it due.
+            return OperationAssessment(operation=op, reason=AssessmentReason.AT_DESIRED_STATE), None, ()
         case _:
             # The policy leaves the operation out: nothing to measure. ``_assess`` reports it
-            # disabled before measuring, so this keeps the same verdict.
-            return OperationAssessment(operation=op, verdict=OperationVerdict.DISABLED), None, ()
+            # not in policy before measuring, so this keeps the same reason.
+            return OperationAssessment(operation=op, reason=AssessmentReason.NOT_IN_POLICY), None, ()
 
 
 def _over(key: str, observed: int, at_most: int) -> Measurement:
@@ -192,13 +203,13 @@ def _measure_compaction(
     table: Table,
     now: datetime,
     partition_selection: PartitionSelectionSettings,
-) -> tuple[OperationAssessment, PlannedOperation | None, tuple[OverTargetPartition, ...]]:
+) -> tuple[OperationAssessment, PlannedOperation | None, tuple[DriftedPartition, ...]]:
     """Measure the reducible files against the target, per partition or across the table.
 
     Per partition, each partition is compared on its own; the reducible files are the sum over the
-    partitions over the target, which are the qualifying partitions. The job takes the selection
-    of those partitions; if all of them wait for writes to settle, the verdict is
-    ``WAITING_FOR_WRITES`` until the earliest of them may run.
+    drifted partitions, which are the qualifying partitions. The job takes the selection of those
+    partitions; if all of them wait for writes to settle, the reason is ``waiting_for_writes`` until
+    the earliest of them may run, with the latest write among them.
     """
     op = MaintenanceOperation.REWRITE_DATA_FILES
     at_most = spec.target.reducible_files.at_most
@@ -211,7 +222,7 @@ def _measure_compaction(
     reducible = [(p, compute_reducible_files(p, target)) for p in observation.partitions]
     base = OperationAssessment(
         operation=op,
-        verdict=OperationVerdict.NOT_DUE,
+        reason=AssessmentReason.AT_DESIRED_STATE,
         threshold=at_most,
         size_bytes=target,
         size_source=source,
@@ -225,7 +236,7 @@ def _measure_compaction(
         return measured, None, ()
     qualifying = [(p, r) for p, r in reducible if r > at_most]
     total = sum(r for _, r in qualifying)
-    tracked = track_over_target_partitions(table.over_target_partitions, [p for p, _ in qualifying], now)
+    tracked = track_drifted_partitions(table.over_target_partitions, [p for p, _ in qualifying], now)
     selection = select_compaction_partitions(qualifying, tracked, now, partition_selection)
     measured = base.with_changes(
         measured=total,
@@ -240,7 +251,11 @@ def _measure_compaction(
     )
     if selection.all_waiting:
         waiting = measured.with_changes(
-            verdict=OperationVerdict.WAITING_FOR_WRITES, next_eligible_at=selection.waiting_until
+            reason=AssessmentReason.WAITING_FOR_WRITES,
+            next_eligible_at=selection.waiting_until,
+            last_written_at=max(
+                (p.last_written_at for p in selection.waiting if p.last_written_at is not None), default=None
+            ),
         )
         return waiting, None, tracked
     partitioned = {s.spec_id for s in observation.specs if not s.is_unpartitioned}
@@ -260,7 +275,7 @@ def _measure_manifests(spec: RewriteManifestsSpec, observation: TableObservation
     small = sum(1 for m in observation.manifests if m.length_bytes < threshold)
     return OperationAssessment(
         operation=MaintenanceOperation.REWRITE_MANIFESTS,
-        verdict=OperationVerdict.NOT_DUE,
+        reason=AssessmentReason.AT_DESIRED_STATE,
         measured=small,
         threshold=at_most,
         size_bytes=threshold,
@@ -281,7 +296,7 @@ def _measure_snapshots(spec: ExpireSnapshotsSpec, observation: TableObservation,
     )
     return OperationAssessment(
         operation=MaintenanceOperation.EXPIRE_SNAPSHOTS,
-        verdict=OperationVerdict.NOT_DUE,
+        reason=AssessmentReason.AT_DESIRED_STATE,
         measured=expirable,
         threshold=0,
         measurements=(_over("expirable_snapshots", expirable, 0),),

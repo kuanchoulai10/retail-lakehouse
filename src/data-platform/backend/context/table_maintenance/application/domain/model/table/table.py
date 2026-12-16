@@ -10,8 +10,8 @@ from pydantic import Field, PositiveInt, model_validator
 from base import AggregateRoot, ReadOnlyMapping
 from context.table_maintenance.application.domain.model.shared import (
     ComputeSize,
+    DriftedPartition,
     MaintenanceOperation,
-    OverTargetPartition,
     PolicyNotAttached,
     TableDiscoveryPolicyId,
     TableId,
@@ -90,7 +90,7 @@ class Table(AggregateRoot[TableId]):
     last_committed_at: datetime | None = None
     last_discovered_at: datetime | None = None
     priority: TablePriority = TablePriority.P3
-    over_target_partitions: tuple[OverTargetPartition, ...] = ()
+    over_target_partitions: tuple[DriftedPartition, ...] = ()
     version: PositiveInt = 1
     discovery_policy_id: TableDiscoveryPolicyId | None = None
     maintenance_policy_id: TableMaintenancePolicyId | None = None
@@ -253,7 +253,7 @@ class Table(AggregateRoot[TableId]):
         self.last_committed_at = at
         return True
 
-    def record_over_target_partitions(self, partitions: Sequence[OverTargetPartition]) -> bool:
+    def record_over_target_partitions(self, partitions: Sequence[DriftedPartition]) -> bool:
         """Replace the partitions held over the target; return whether the record changed.
 
         An equal record, or any record once the table is dropped, changes nothing. The record is

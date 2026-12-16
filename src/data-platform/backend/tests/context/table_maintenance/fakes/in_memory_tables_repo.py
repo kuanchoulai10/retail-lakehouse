@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from base import EntityId
-    from context.table_maintenance.application.domain.model.shared import OverTargetPartition, TableId
+    from context.table_maintenance.application.domain.model.shared import DriftedPartition, TableId
     from context.table_maintenance.application.domain.model.table import Table, TableName
 
 
@@ -73,7 +73,7 @@ class InMemoryTablesRepo(TablesRepo):
         stored = self.items.get(table_id.value)
         return stored is not None and stored.record_last_commit(at)
 
-    def record_over_target_partitions(self, table_id: TableId, partitions: Sequence[OverTargetPartition]) -> bool:
+    def record_over_target_partitions(self, table_id: TableId, partitions: Sequence[DriftedPartition]) -> bool:
         """Replace the stored table's over-target partitions; return whether a live row matched."""
         stored = self.items.get(table_id.value)
         if stored is None or stored.status == TableStatus.DROPPED:

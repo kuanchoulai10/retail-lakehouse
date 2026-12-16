@@ -12,9 +12,9 @@ from context.table_maintenance.application.port.outbound.table import (
     AttentionMark,
     ComputeSize,
     DecidedBy,
+    DriftedPartition,
     MaintenanceOperation,
     OperationState,
-    OverTargetPartition,
     PolicyTarget,
     RecordedAttempt,
     Table,
@@ -125,21 +125,21 @@ def _decode_decided_by(row: RowMapping) -> DecidedBy | None:
     )
 
 
-def encode_over_target_partitions(partitions: Sequence[OverTargetPartition]) -> list[dict[str, Any]]:
+def encode_over_target_partitions(partitions: Sequence[DriftedPartition]) -> list[dict[str, Any]]:
     """Return the JSON form of the over-target partitions stored in the tables row."""
     return [
         {"spec_id": p.spec_id, "values": list(p.values), "since": IsoDatetimeCodec.encode(p.since)} for p in partitions
     ]
 
 
-def _decode_over_target_partitions(data: list[dict[str, Any]]) -> tuple[OverTargetPartition, ...]:
+def _decode_over_target_partitions(data: list[dict[str, Any]]) -> tuple[DriftedPartition, ...]:
     decoded = []
     for entry in data:
         since = IsoDatetimeCodec.decode(entry["since"])
         if since is None:
             msg = "an over-target partition needs its start time"
             raise ValueError(msg)
-        decoded.append(OverTargetPartition(spec_id=entry["spec_id"], values=tuple(entry["values"]), since=since))
+        decoded.append(DriftedPartition(spec_id=entry["spec_id"], values=tuple(entry["values"]), since=since))
     return tuple(decoded)
 
 

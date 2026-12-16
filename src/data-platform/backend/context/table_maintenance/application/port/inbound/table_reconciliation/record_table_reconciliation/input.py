@@ -11,7 +11,7 @@ from base import UseCaseInput
 class RecordTableReconciliationUseCaseInput(UseCaseInput):
     """Carry one reconciliation pass to record, as plain values.
 
-    ``checks`` holds the plan's check items as dicts (operation, verdict,
+    ``checks`` holds the plan's check items as dicts (operation, reason,
     measurements, next_eligible_at), the shape they have after crossing a Temporal activity.
     ``policy_id`` is the ``mp-`` id of the policy the plan applied, ``policy_name`` that policy's
     name when it was planned (kept on the record for display only), and ``policy_target`` the plan's

@@ -38,7 +38,7 @@ NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 def _due_check(operation: str = "rewrite_data_files") -> dict:
     return {
         "operation": operation,
-        "verdict": "due",
+        "reason": "drifted",
         "measurements": [
             {"key": "small_files", "observed": 12, "unit": "count", "threshold": 10, "comparison": ">=", "met": True},
             {"key": "data_bytes", "observed": 5, "unit": "bytes", "threshold": None, "comparison": None, "met": None},
@@ -102,7 +102,7 @@ def test_record_links_each_started_operation_to_its_run(
     checks = (
         _due_check("rewrite_data_files"),
         _due_check("expire_snapshots"),
-        {"operation": "rewrite_manifests", "verdict": "not_needed", "measurements": [], "next_eligible_at": None},
+        {"operation": "rewrite_manifests", "reason": "at_desired_state", "measurements": [], "next_eligible_at": None},
     )
     service.execute(_input(checks=checks, run_ids={"rewrite_data_files": RUN_1, "expire_snapshots": RUN_2}))
 
@@ -130,7 +130,7 @@ def test_record_refuses_a_run_for_an_operation_that_is_not_due(service: RecordTa
     """Planned means due: an operation that was assessed but not due cannot have started a run."""
     not_needed = {
         "operation": "rewrite_manifests",
-        "verdict": "not_needed",
+        "reason": "at_desired_state",
         "measurements": [],
         "next_eligible_at": None,
     }
@@ -164,19 +164,19 @@ def test_failed_start_records_start_failed_without_run(
     assert saved.operations[0].run_id is None
 
 
-def test_other_verdicts_map_by_name_and_next_eligible_is_parsed(
+def test_the_other_reasons_map_to_their_results_and_next_eligible_is_parsed(
     service: RecordTableReconciliationService, repo: InMemoryTableReconciliationsRepo
 ) -> None:
-    """Other verdicts map by name and next eligible is parsed."""
+    """The reasons that are not due map to their results, and next eligible is parsed."""
     cooling = {
         "operation": "expire_snapshots",
-        "verdict": "cooling_down",
+        "reason": "in_run_cooldown",
         "measurements": [],
         "next_eligible_at": "2026-11-11T00:00:00+00:00",
     }
-    off = {**cooling, "operation": "remove_orphan_files", "verdict": "off", "next_eligible_at": None}
-    not_due = {**cooling, "operation": "rewrite_manifests", "verdict": "not_needed", "next_eligible_at": None}
-    unchecked = {**not_due, "operation": "rewrite_data_files", "verdict": "not_checked"}
+    off = {**cooling, "operation": "remove_orphan_files", "reason": "not_in_policy", "next_eligible_at": None}
+    not_due = {**cooling, "operation": "rewrite_manifests", "reason": "at_desired_state", "next_eligible_at": None}
+    unchecked = {**not_due, "operation": "rewrite_data_files", "reason": "not_requested"}
     service.execute(_input(checks=(cooling, off, not_due, unchecked), run_ids={}))
 
     saved = repo.get(TableReconciliationId(REC_1))
@@ -189,13 +189,45 @@ def test_other_verdicts_map_by_name_and_next_eligible_is_parsed(
     assert by_op["rewrite_data_files"].result is OperationResult.NOT_CHECKED
 
 
+def test_a_failure_backoff_and_a_manual_intervention_map_to_their_results(
+    service: RecordTableReconciliationService, repo: InMemoryTableReconciliationsRepo
+) -> None:
+    """A failure backoff is recorded cooling down, and a needed manual intervention as needing attention."""
+    backoff = {"operation": "expire_snapshots", "reason": "in_failure_backoff", "measurements": []}
+    intervention = {"operation": "rewrite_data_files", "reason": "needs_manual_intervention", "measurements": []}
+    service.execute(_input(checks=(backoff, intervention), run_ids={}))
+
+    saved = repo.get(TableReconciliationId(REC_1))
+    assert saved is not None
+    by_op = {op.operation.value: op.result for op in saved.operations}
+    assert by_op == {
+        "expire_snapshots": OperationResult.COOLING_DOWN,
+        "rewrite_data_files": OperationResult.NEEDS_ATTENTION,
+    }
+
+
+@pytest.mark.parametrize("reason", ["drifted", "run_cooldown_elapsed", "manually_requested"])
+def test_every_due_reason_starts_its_run(
+    service: RecordTableReconciliationService, repo: InMemoryTableReconciliationsRepo, reason: str
+) -> None:
+    """Each reason that makes a run due records the run it started."""
+    service.execute(_input(checks=({**_due_check(), "reason": reason},)))
+
+    saved = repo.get(TableReconciliationId(REC_1))
+    assert saved is not None
+    assert (saved.operations[0].result, saved.operations[0].run_id) == (
+        OperationResult.STARTED,
+        TableMaintenanceRunId(RUN_1),
+    )
+
+
 def test_waiting_for_writes_is_recorded(
     service: RecordTableReconciliationService, repo: InMemoryTableReconciliationsRepo
 ) -> None:
     """A waiting for writes check is recorded without a run, with the time it may run again."""
     waiting = {
         "operation": "rewrite_data_files",
-        "verdict": "waiting_for_writes",
+        "reason": "waiting_for_writes",
         "measurements": [],
         "next_eligible_at": "2026-11-10T12:02:00+00:00",
     }
@@ -273,10 +305,10 @@ def test_recording_twice_keeps_one_record(
     [
         {"wake_reasons": {"bogus": 1}},
         {"wake_reasons": {}},
-        {"checks": ({**_due_check(), "verdict": "bogus"},)},
-        {"checks": ({**_due_check(), "verdict": "not_due"},)},
-        {"checks": ({**_due_check(), "verdict": "cooldown"},)},
-        {"checks": ({**_due_check(), "verdict": "disabled"},)},
+        {"checks": ({**_due_check(), "reason": "bogus"},)},
+        {"checks": ({**_due_check(), "reason": "due"},)},
+        {"checks": ({**_due_check(), "reason": "cooling_down"},)},
+        {"checks": ({**_due_check(), "reason": "off"},)},
         {"checks": ({**_due_check(), "measurements": ["x"]},)},
         {"run_ids": {}},
         {"run_ids": {"rewrite_manifests": RUN_1}},

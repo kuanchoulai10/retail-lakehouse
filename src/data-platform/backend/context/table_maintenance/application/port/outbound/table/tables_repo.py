@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from datetime import datetime
 
-    from context.table_maintenance.application.domain.model.shared import OverTargetPartition, TableId
+    from context.table_maintenance.application.domain.model.shared import DriftedPartition, TableId
     from context.table_maintenance.application.domain.model.table import TableName, TableStatus
 
 
@@ -45,7 +45,7 @@ class TablesRepo(Repository[Table]):
         """
 
     @abstractmethod
-    def record_over_target_partitions(self, table_id: TableId, partitions: Sequence[OverTargetPartition]) -> bool:
+    def record_over_target_partitions(self, table_id: TableId, partitions: Sequence[DriftedPartition]) -> bool:
         """Replace the stored table's over-target partitions; return whether a row matched.
 
         A row matches when the table exists and is not dropped. It does not say whether the

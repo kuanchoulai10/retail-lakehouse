@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from context.table_maintenance.application.domain.model.shared import (
+    AssessmentReason,
     MaintenanceOperation,
     Measurement,
     MeasurementComparison,
@@ -38,13 +39,16 @@ if TYPE_CHECKING:
 
 _RETENTION = timedelta(days=30)
 
-_RESULT_BY_VERDICT = {
-    "not_needed": OperationResult.NOT_NEEDED,
-    "cooling_down": OperationResult.COOLING_DOWN,
-    "off": OperationResult.OFF,
-    "not_checked": OperationResult.NOT_CHECKED,
-    "needs_attention": OperationResult.NEEDS_ATTENTION,
-    "waiting_for_writes": OperationResult.WAITING_FOR_WRITES,
+_DUE_REASONS = frozenset(reason.value for reason in AssessmentReason if reason.is_due)
+
+_RESULT_BY_REASON = {
+    AssessmentReason.AT_DESIRED_STATE: OperationResult.NOT_NEEDED,
+    AssessmentReason.IN_RUN_COOLDOWN: OperationResult.COOLING_DOWN,
+    AssessmentReason.IN_FAILURE_BACKOFF: OperationResult.COOLING_DOWN,
+    AssessmentReason.NOT_IN_POLICY: OperationResult.OFF,
+    AssessmentReason.NOT_REQUESTED: OperationResult.NOT_CHECKED,
+    AssessmentReason.NEEDS_MANUAL_INTERVENTION: OperationResult.NEEDS_ATTENTION,
+    AssessmentReason.WAITING_FOR_WRITES: OperationResult.WAITING_FOR_WRITES,
 }
 
 
@@ -87,7 +91,7 @@ class RecordTableReconciliationService(RecordTableReconciliationUseCase):
 
 
 def _refuse_runs_of_unplanned_operations(request: RecordTableReconciliationUseCaseInput) -> None:
-    planned = {check.get("operation") for check in request.checks if check.get("verdict") == "due"}
+    planned = {check.get("operation") for check in request.checks if check.get("reason") in _DUE_REASONS}
     for operation in request.run_ids:
         if operation not in planned:
             raise ValidationError(f"run for {operation!r}, which is not a planned operation")
@@ -111,12 +115,10 @@ def _outcome(status: str) -> ReconciliationOutcome:
 
 
 def _result(
-    verdict: str, operation: MaintenanceOperation, request: RecordTableReconciliationUseCaseInput
+    reason: AssessmentReason, operation: MaintenanceOperation, request: RecordTableReconciliationUseCaseInput
 ) -> OperationResult:
-    if verdict != "due":
-        if verdict not in _RESULT_BY_VERDICT:
-            raise ValidationError(f"unknown check verdict: {verdict!r}")
-        return _RESULT_BY_VERDICT[verdict]
+    if not reason.is_due:
+        return _RESULT_BY_REASON[reason]
     if operation.value in request.run_ids:
         return OperationResult.STARTED
     if request.run_start_failed:
@@ -128,13 +130,13 @@ def _result(
 
 def _operation_outcome(check: dict[str, Any], request: RecordTableReconciliationUseCaseInput) -> OperationOutcome:
     try:
-        verdict = check["verdict"]
+        reason = AssessmentReason(check["reason"])
         operation = MaintenanceOperation(check["operation"])
         measurements = tuple(_measurement(m) for m in check.get("measurements", []))
         next_eligible_at = _instant(check.get("next_eligible_at"))
     except (KeyError, ValueError, TypeError, AttributeError) as exc:
         raise ValidationError(f"invalid check {check!r}: {exc}") from exc
-    result = _result(verdict, operation, request)
+    result = _result(reason, operation, request)
     return OperationOutcome(
         operation=operation,
         result=result,

@@ -11,6 +11,9 @@ from context.table_maintenance.application.domain.service.table.apply_discovery 
 from context.table_maintenance.application.domain.service.table.assess_maintenance import (
     assess_maintenance,
 )
+from context.table_maintenance.application.domain.service.table.assess_manual_maintenance import (
+    assess_manual_maintenance,
+)
 from context.table_maintenance.application.domain.service.table.compute_reducible_files import (
     compute_reducible_files,
 )
@@ -29,27 +32,24 @@ from context.table_maintenance.application.domain.service.table.group_partitions
 from context.table_maintenance.application.domain.service.table.measure_table import (
     measure_table,
 )
-from context.table_maintenance.application.domain.service.table.plan_manual_maintenance import (
-    plan_manual_maintenance,
-)
 from context.table_maintenance.application.domain.service.table.select_compaction_partitions import (
     select_compaction_partitions,
 )
-from context.table_maintenance.application.domain.service.table.track_over_target_partitions import (
-    track_over_target_partitions,
+from context.table_maintenance.application.domain.service.table.track_drifted_partitions import (
+    track_drifted_partitions,
 )
 
 __all__ = [
     "any_condition_holds",
     "apply_discovery",
     "assess_maintenance",
+    "assess_manual_maintenance",
     "group_partitions_by_spec",
     "compute_reducible_files",
     "decide_table_management",
     "derive_metric_trend_values",
     "fits_smaller_size",
     "measure_table",
-    "plan_manual_maintenance",
     "select_compaction_partitions",
-    "track_over_target_partitions",
+    "track_drifted_partitions",
 ]

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from context.table_maintenance.application.domain.model.shared import (
-    OverTargetPartition,
+    DriftedPartition,
     PartitionSelection,
     PartitionStats,
 )
@@ -30,8 +30,8 @@ def p(spec_id, *values, written=None, files=10):
 
 
 def since(partition, at):
-    """Build the over-target entry of a partition."""
-    return OverTargetPartition(spec_id=partition.spec_id, values=partition.values, since=at)
+    """Build the drifted entry of a partition."""
+    return DriftedPartition(spec_id=partition.spec_id, values=partition.values, since=at)
 
 
 def test_nothing_over_target_selects_nothing():

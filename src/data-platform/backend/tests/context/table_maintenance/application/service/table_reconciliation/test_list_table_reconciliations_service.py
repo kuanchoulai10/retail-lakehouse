@@ -57,7 +57,7 @@ def test_list_shows_the_run_of_each_operation() -> None:
     repo = InMemoryTableReconciliationsRepo()
     not_needed = {
         "operation": "rewrite_manifests",
-        "verdict": "not_needed",
+        "reason": "at_desired_state",
         "measurements": [],
         "next_eligible_at": None,
     }

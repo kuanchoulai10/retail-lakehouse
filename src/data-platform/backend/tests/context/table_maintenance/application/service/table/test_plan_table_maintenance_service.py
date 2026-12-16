@@ -10,9 +10,9 @@ import pytest
 
 from context.table_maintenance.application.domain.model.shared import (
     ComputeSize,
+    DriftedPartition,
     MaintenanceOperation,
     ManifestStats,
-    OverTargetPartition,
     PartitionFieldInfo,
     PartitionSpecInfo,
     PartitionStats,
@@ -376,7 +376,7 @@ def test_every_partition_written_now_plans_no_compaction(planner, tables_repo, c
     plan = _plan(planner, now)
     assert "rewrite_data_files" not in [o.operation for o in plan.operations]
     check = _checks(plan)["rewrite_data_files"]
-    assert (check.verdict, check.next_eligible_at) == ("waiting_for_writes", now + timedelta(seconds=110))
+    assert (check.reason, check.next_eligible_at) == ("waiting_for_writes", now + timedelta(seconds=110))
 
 
 def test_the_plan_records_the_partitions_over_target(planner, tables_repo, catalog, now):
@@ -390,8 +390,8 @@ def test_the_plan_records_the_partitions_over_target(planner, tables_repo, catal
     )
     _plan(planner, now)
     assert tables_repo.get(TableId("u-1")).over_target_partitions == (
-        OverTargetPartition(spec_id=0, values=("o'neil",), since=now),
-        OverTargetPartition(spec_id=0, values=("eu",), since=now),
+        DriftedPartition(spec_id=0, values=("o'neil",), since=now),
+        DriftedPartition(spec_id=0, values=("eu",), since=now),
     )
 
 
@@ -783,7 +783,7 @@ def _checks(plan):
 
 
 def test_scheduled_plan_reports_a_check_per_operation(planner, tables_repo, catalog, policies, now):
-    """A scheduled plan reports one check per operation with its verdict and measurements."""
+    """A scheduled plan reports one check per operation with its reason and measurements."""
     _use_policy(policies, now, policy_with_operation(DEFAULT, OPS.REWRITE_MANIFESTS, None))
     table = _table(tables_repo, now)
     table.record_operation_result(OPS.EXPIRE_SNAPSHOTS, True, now - timedelta(minutes=1), size=ComputeSize.S)
@@ -791,15 +791,16 @@ def test_scheduled_plan_reports_a_check_per_operation(planner, tables_repo, cata
     plan = _plan(planner, now)
     checks = _checks(plan)
     assert [c.operation for c in plan.checks] == [o.value for o in OPS.ordered()]
-    assert checks["rewrite_data_files"].verdict == "due"
-    assert checks["rewrite_manifests"].verdict == "off"
-    assert checks["expire_snapshots"].verdict == "cooling_down"
+    assert checks["rewrite_data_files"].reason == "drifted"
+    assert checks["rewrite_manifests"].reason == "not_in_policy"
+    assert checks["expire_snapshots"].reason == "in_run_cooldown"
     assert checks["expire_snapshots"].next_eligible_at is not None
     assert checks["rewrite_data_files"].next_eligible_at is None
     first = checks["rewrite_data_files"].measurements[0]
     assert (first.key, first.unit, first.comparison, first.met) == ("reducible_files", "count", ">", True)
     assert isinstance(first.observed, int)
-    assert [o.operation for o in plan.operations] == [c.operation for c in plan.checks if c.verdict == "due"]
+    due = {"drifted", "run_cooldown_elapsed"}
+    assert [o.operation for o in plan.operations] == [c.operation for c in plan.checks if c.reason in due]
     assert plan.dry_run is False
     assert plan.table_found is True
 
@@ -811,7 +812,7 @@ def test_dry_run_plans_no_operations_but_reports_due(planner, tables_repo, catal
     _observe(catalog, now)
     plan = _plan(planner, now)
     assert (plan.status, plan.operations, plan.dry_run) == ("planned", (), True)
-    assert _checks(plan)["rewrite_data_files"].verdict == "due"
+    assert _checks(plan)["rewrite_data_files"].reason == "drifted"
 
 
 def test_manual_plan_runs_in_dry_run(planner, tables_repo, catalog, policies, now):
@@ -824,19 +825,48 @@ def test_manual_plan_runs_in_dry_run(planner, tables_repo, catalog, policies, no
     assert plan.dry_run is True
 
 
-def test_manual_plan_marks_unrequested_not_checked(planner, tables_repo, catalog, now):
-    """A manual plan marks the requested operations due and the rest not checked."""
+def test_manual_plan_marks_unrequested_not_requested(planner, tables_repo, catalog, now):
+    """A manual plan marks the requested operations manually requested and the rest not requested."""
     _table(tables_repo, now)
     _observe(catalog, now)
     plan = _plan(planner, now, ["rewrite_manifests"])
-    verdicts = {c.operation: c.verdict for c in plan.checks}
-    assert verdicts == {
-        "rewrite_data_files": "not_checked",
-        "rewrite_manifests": "due",
-        "expire_snapshots": "not_checked",
-        "remove_orphan_files": "not_checked",
+    reasons = {c.operation: c.reason for c in plan.checks}
+    assert reasons == {
+        "rewrite_data_files": "not_requested",
+        "rewrite_manifests": "manually_requested",
+        "expire_snapshots": "not_requested",
+        "remove_orphan_files": "not_requested",
     }
     assert all(c.measurements == () and c.next_eligible_at is None for c in plan.checks)
+
+
+def test_a_check_carries_the_evidence_of_its_reason(planner, tables_repo, catalog, now):
+    """A check carries the operation's last run and failed runs in a row, and no mark or write it does not have."""
+    table = _table(tables_repo, now)
+    last = now - timedelta(minutes=1)
+    table.record_operation_result(OPS.EXPIRE_SNAPSHOTS, False, last)
+    _observe(catalog, now)
+    check = _checks(_plan(planner, now))["expire_snapshots"]
+    assert (check.reason, check.last_run_at, check.consecutive_failures) == ("in_failure_backoff", last, 1)
+    assert (check.intervention_reason, check.last_written_at) == (None, None)
+
+
+def test_a_needs_manual_intervention_check_carries_the_marks_reason(planner, tables_repo, catalog, now):
+    """The check of an operation needing manual intervention carries the reason of its mark."""
+    table = _table(tables_repo, now)
+    _observe(catalog, now)
+    _mark_under_current_policy(planner, table, tables_repo, now)
+    check = _checks(_plan(planner, now))["rewrite_data_files"]
+    assert (check.reason, check.intervention_reason) == ("needs_manual_intervention", "out of memory at size L")
+
+
+def test_a_waiting_check_carries_the_latest_write(planner, tables_repo, catalog, now):
+    """The check of a compaction waiting for writes carries the latest write among the waiting partitions."""
+    _table(tables_repo, now)
+    written = now - timedelta(seconds=10)
+    _observe(catalog, now, specs=[_spec(0, _field("region"))], partitions=[_partition(0, ["eu"], written=written)])
+    check = _checks(_plan(planner, now))["rewrite_data_files"]
+    assert (check.reason, check.last_written_at) == ("waiting_for_writes", written)
 
 
 def test_missing_table_is_not_found_in_maintenance(planner, now):
@@ -950,7 +980,7 @@ def test_a_metrics_failure_leaves_the_plan_alone(
     with caplog.at_level("WARNING"):
         plan = _plan(planner, now)
     assert plan.status == "planned"
-    assert _checks(plan)["rewrite_data_files"].verdict == "due"
+    assert _checks(plan)["rewrite_data_files"].reason == "drifted"
     assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is None
     assert _saved_metrics(metrics_store) is None
     assert any("u-1" in record.getMessage() for record in caplog.records if record.levelname == "WARNING")
@@ -1128,7 +1158,7 @@ def test_plan_reports_needs_attention_in_its_checks(planner, tables_repo, catalo
     _observe(catalog, now)
     _mark_under_current_policy(planner, table, tables_repo, now)
     plan = _plan(planner, now)
-    assert _checks(plan)["rewrite_data_files"].verdict == "needs_attention"
+    assert _checks(plan)["rewrite_data_files"].reason == "needs_manual_intervention"
     assert "rewrite_data_files" not in [o.operation for o in plan.operations]
     assert "expire_snapshots" in [o.operation for o in plan.operations]
 
@@ -1139,7 +1169,7 @@ def test_plan_after_a_policy_change_plans_the_marked_operation(planner, tables_r
     _observe(catalog, now)
     _mark_under_current_policy(planner, table, tables_repo, now)
     _use_policy(policies, now, DEFAULT)
-    assert _checks(_plan(planner, now))["rewrite_data_files"].verdict == "due"
+    assert _checks(_plan(planner, now))["rewrite_data_files"].reason == "drifted"
     assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is None
 
 
@@ -1179,7 +1209,7 @@ def test_a_mark_set_under_an_attached_policy_is_kept_by_its_id_version_and_typed
         now,
     )
     tables_repo.update(table)
-    assert _checks(_plan(planner, now))["rewrite_data_files"].verdict == "needs_attention"
+    assert _checks(_plan(planner, now))["rewrite_data_files"].reason == "needs_manual_intervention"
     assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is not None
 
 
@@ -1199,7 +1229,7 @@ def test_a_mark_set_under_the_platform_default_is_kept_without_a_target(planner,
         now,
     )
     tables_repo.update(table)
-    assert _checks(_plan(planner, now))["rewrite_data_files"].verdict == "needs_attention"
+    assert _checks(_plan(planner, now))["rewrite_data_files"].reason == "needs_manual_intervention"
     assert tables_repo.get(TableId("u-1")).operation_state(OPS.REWRITE_DATA_FILES).attention is not None
 
 
@@ -1281,7 +1311,7 @@ def test_detaching_the_new_policy_does_not_bring_the_block_back(
     ).execute(
         AttachTableMaintenancePolicyUseCaseInput(target_type="namespace", path=("iceberg", "sales"), policy_name="gold")
     )
-    assert _checks(_plan(planner, now))["rewrite_data_files"].verdict == "due"
+    assert _checks(_plan(planner, now))["rewrite_data_files"].reason == "drifted"
     DetachTableMaintenancePolicyService(
         policies, catalogs_repo, namespaces_repo, tables_repo, RecordingSendTableChangeGateway(), clock=lambda: now
     ).execute(
@@ -1289,7 +1319,7 @@ def test_detaching_the_new_policy_does_not_bring_the_block_back(
     )
     plan = _plan(planner, now)
     assert plan.policy_id == DEFAULT_POLICY_ID.value
-    assert _checks(plan)["rewrite_data_files"].verdict == "due"
+    assert _checks(plan)["rewrite_data_files"].reason == "drifted"
 
 
 def test_plan_starts_each_operation_at_its_remembered_size(planner, tables_repo, catalog, now):

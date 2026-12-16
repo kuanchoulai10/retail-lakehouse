@@ -147,7 +147,7 @@ WORKFLOW_RECORD_RESULT_REQUEST = {
 WORKFLOW_CHECKS = [
     {
         "operation": "rewrite_data_files",
-        "verdict": "due",
+        "reason": "drifted",
         "measurements": [
             {
                 "key": "small_files",
@@ -162,7 +162,7 @@ WORKFLOW_CHECKS = [
     },
     {
         "operation": "expire_snapshots",
-        "verdict": "cooling_down",
+        "reason": "in_run_cooldown",
         "measurements": [],
         "next_eligible_at": "2026-10-24T07:00:00+00:00",
     },

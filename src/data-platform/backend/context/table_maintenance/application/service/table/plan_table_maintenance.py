@@ -9,7 +9,6 @@ from context.table_maintenance.application.domain.model.shared import (
     MaintenanceAssessment,
     MaintenanceOperation,
     MaintenancePlan,
-    OperationVerdict,
     PlannedOperation,
     TableId,
     TableMaintenancePolicyId,
@@ -26,9 +25,9 @@ from context.table_maintenance.application.domain.model.table_maintenance_policy
 )
 from context.table_maintenance.application.domain.service.table import (
     assess_maintenance,
+    assess_manual_maintenance,
     group_partitions_by_spec,
     measure_table,
-    plan_manual_maintenance,
 )
 from context.table_maintenance.application.domain.service.table_maintenance_run import build_maintenance_job_content
 from context.table_maintenance.application.exceptions import ValidationError
@@ -113,7 +112,7 @@ class PlanTableMaintenanceService(PlanTableMaintenanceUseCase):
         Every planned operation starts at the size the table remembers for it, and a due
         compaction rewrites with the policy's rewrite options. A scheduled plan with ``per: partition``
         compacts the selected partitions with their ``where`` clauses, else the whole table; a manual
-        run compacts the whole table. A scheduled plan saves the partitions over the target, a dry
+        run compacts the whole table. A scheduled plan saves the drifted partitions, a dry
         run included. An operation the policy leaves out is never due, and a manual run of it runs
         with the platform's defaults.
         """
@@ -139,8 +138,8 @@ class PlanTableMaintenanceService(PlanTableMaintenanceUseCase):
             self._save_metrics(table, observation, request.now)
             self._lift_stale_marks(table, applied, request.now)
             if manual is not None:
-                plan = plan_manual_maintenance(manual)
-                checks = _manual_checks(manual)
+                assessment = assess_manual_maintenance(manual)
+                plan = assessment.plan()
             else:
                 assessment = assess_maintenance(
                     table,
@@ -150,10 +149,11 @@ class PlanTableMaintenanceService(PlanTableMaintenanceUseCase):
                     cooldowns=self._cooldowns,
                     partition_selection=self._partition_selection,
                 )
-                self._record_over_target_partitions(table, assessment)
-                plan, checks = assessment.plan(), _scheduled_checks(assessment)
+                self._record_drifted_partitions(table, assessment)
+                plan = assessment.plan()
                 if policy.dry_run:
                     plan = MaintenancePlan()
+            checks = _checks(assessment)
             return self._render(table, applied, policy, plan, checks, observation, request, manual_priority)
 
     def _lift_stale_marks(
@@ -182,14 +182,14 @@ class PlanTableMaintenanceService(PlanTableMaintenanceUseCase):
         if at is not None and table.record_last_commit(at):
             self._tables_repo.record_last_commit(table.id, at)
 
-    def _record_over_target_partitions(self, table: Table, assessment: MaintenanceAssessment) -> None:
-        """Write the partitions over the target the assessment found, when they differ from the table read.
+    def _record_drifted_partitions(self, table: Table, assessment: MaintenanceAssessment) -> None:
+        """Write the drifted partitions the assessment found, when they differ from the table read.
 
         Only that column is written, and the store skips a dropped table, so a rename, unmanage
         or recorded result landed during the catalog read is never put back.
         """
-        if table.record_over_target_partitions(assessment.over_target_partitions):
-            self._tables_repo.record_over_target_partitions(table.id, assessment.over_target_partitions)
+        if table.record_over_target_partitions(assessment.drifted_partitions):
+            self._tables_repo.record_over_target_partitions(table.id, assessment.drifted_partitions)
 
     def _save_metrics(self, table: Table, observation: TableObservation, at: datetime) -> None:
         """Save the metrics ``observation`` shows; a failure to measure or save them is logged and nothing more.
@@ -330,21 +330,11 @@ def _partitions_of(
         return ()
 
 
-_VERDICTS = {
-    OperationVerdict.DUE: "due",
-    OperationVerdict.WAITING_FOR_WRITES: "waiting_for_writes",
-    OperationVerdict.NOT_DUE: "not_needed",
-    OperationVerdict.COOLDOWN: "cooling_down",
-    OperationVerdict.DISABLED: "off",
-    OperationVerdict.NEEDS_ATTENTION: "needs_attention",
-}
-
-
-def _scheduled_checks(assessment: MaintenanceAssessment) -> tuple[PlanTableMaintenanceUseCaseOutput.Check, ...]:
+def _checks(assessment: MaintenanceAssessment) -> tuple[PlanTableMaintenanceUseCaseOutput.Check, ...]:
     return tuple(
         PlanTableMaintenanceUseCaseOutput.Check(
             operation=a.operation.value,
-            verdict=_VERDICTS[a.verdict],
+            reason=a.reason.value,
             measurements=tuple(
                 PlanTableMaintenanceUseCaseOutput.Measurement(
                     key=m.key,
@@ -357,20 +347,12 @@ def _scheduled_checks(assessment: MaintenanceAssessment) -> tuple[PlanTableMaint
                 for m in a.measurements
             ),
             next_eligible_at=a.next_eligible_at,
+            last_run_at=a.last_run_at,
+            consecutive_failures=a.consecutive_failures,
+            intervention_reason=a.intervention_reason,
+            last_written_at=a.last_written_at,
         )
         for a in assessment.operations
-    )
-
-
-def _manual_checks(requested: list[MaintenanceOperation]) -> tuple[PlanTableMaintenanceUseCaseOutput.Check, ...]:
-    return tuple(
-        PlanTableMaintenanceUseCaseOutput.Check(
-            operation=op.value,
-            verdict="due" if op in requested else "not_checked",
-            measurements=(),
-            next_eligible_at=None,
-        )
-        for op in MaintenanceOperation.ordered()
     )
 
 

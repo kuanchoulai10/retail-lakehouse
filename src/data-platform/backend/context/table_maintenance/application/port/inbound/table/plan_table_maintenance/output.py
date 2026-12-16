@@ -50,12 +50,22 @@ class PlanTableMaintenanceUseCaseOutput(UseCaseOutput):
         met: bool | None
 
     class Check(UseCaseOutput):
-        """The verdict on one operation and the measurements behind it."""
+        """The maintenance run assessment of one operation: its reason and the evidence behind it.
+
+        ``reason`` is the assessment reason's value. ``next_eligible_at`` is when a held run may run
+        again, or the earliest a waiting partition may; ``last_run_at`` and ``consecutive_failures``
+        are the operation's last run and failed runs in a row; ``intervention_reason`` is why it needs
+        manual intervention; ``last_written_at`` is the latest write among the partitions waited for.
+        """
 
         operation: str
-        verdict: str
+        reason: str
         measurements: tuple[PlanTableMaintenanceUseCaseOutput.Measurement, ...]
         next_eligible_at: datetime | None
+        last_run_at: datetime | None = None
+        consecutive_failures: int = 0
+        intervention_reason: str | None = None
+        last_written_at: datetime | None = None
 
     status: str
     reason: str | None

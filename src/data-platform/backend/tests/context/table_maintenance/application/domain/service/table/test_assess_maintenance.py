@@ -7,14 +7,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from context.table_maintenance.application.domain.model.shared import (
+    AssessmentReason,
     ComputeSize,
+    DriftedPartition,
     ManifestStats,
     Measurement,
     MeasurementComparison,
     MeasurementUnit,
     OperationAssessment,
-    OperationVerdict,
-    OverTargetPartition,
     PartitionFieldInfo,
     PartitionSpecInfo,
     PartitionStats,
@@ -196,7 +196,7 @@ def test_an_absent_block_is_disabled(op: Op):
     t.operation_states = {**t.operation_states, op: OperationState(last_attempt_at=NOW)}
     o = obs(partitions=(part(10),), manifests=(ManifestStats(length_bytes=MIB),) * 9, snapshots=snaps(14, 14))
     a = assess(t, o, op, policy_with_operation(DEFAULT, op, None))
-    assert a.verdict == OperationVerdict.DISABLED
+    assert a.reason == AssessmentReason.NOT_IN_POLICY
     assert a.measurements == ()
     assert (a.measured, a.threshold, a.size_bytes, a.size_source, a.next_eligible_at) == (None,) * 5
     assert a.planned is None
@@ -205,7 +205,7 @@ def test_an_absent_block_is_disabled(op: Op):
 def test_reducible_files_at_the_target_is_not_due():
     """Per table, a total at the target is on target."""
     a = assess(table(), obs(partitions=(part(5),)), Op.REWRITE_DATA_FILES, compaction(per=CompactionUnit.TABLE))
-    assert a.verdict == OperationVerdict.NOT_DUE
+    assert a.reason == AssessmentReason.AT_DESIRED_STATE
     assert a.measurements[0] == over("reducible_files", 5, 5)
     assert a.measurements[0].comparison == MeasurementComparison.MORE_THAN
     assert a.planned is None
@@ -214,7 +214,7 @@ def test_reducible_files_at_the_target_is_not_due():
 def test_reducible_files_over_the_target_is_due():
     """Per table, a total over the target is due and compacts the whole table."""
     a = assess(table(), obs(partitions=(part(6),)), Op.REWRITE_DATA_FILES, compaction(per=CompactionUnit.TABLE))
-    assert a.verdict == OperationVerdict.DUE
+    assert a.reason == AssessmentReason.DRIFTED
     assert (a.measured, a.threshold) == (6, 5)
     assert a.planned is not None
     assert a.planned.partitions == ()
@@ -223,7 +223,7 @@ def test_reducible_files_over_the_target_is_due():
 def test_per_partition_compares_each_partition():
     """Per partition, two partitions of 3 stay on a target of 5 although they total 6."""
     a = assess(table(), obs(partitions=(part(3, value=1), part(3, value=2))), Op.REWRITE_DATA_FILES, compaction())
-    assert a.verdict == OperationVerdict.NOT_DUE
+    assert a.reason == AssessmentReason.AT_DESIRED_STATE
     assert (a.measured, a.qualifying_partitions) == (0, 0)
 
 
@@ -231,7 +231,7 @@ def test_per_partition_counts_the_partitions_over_target():
     """Per partition, the reducible files are the sum over the partitions over the target."""
     o = obs(partitions=(part(7, value=1), part(1, value=2), part(9, value=3)))
     a = assess(table(), o, Op.REWRITE_DATA_FILES, compaction())
-    assert a.verdict == OperationVerdict.DUE
+    assert a.reason == AssessmentReason.DRIFTED
     assert a.measurements == (
         over("reducible_files", 16, 5),
         Measurement(key="target_file_size", observed=536870912, unit=MeasurementUnit.BYTES),
@@ -247,7 +247,7 @@ def test_per_partition_counts_the_partitions_over_target():
 def test_a_target_of_zero_makes_any_reducible_file_due():
     """``at_most: 0`` is due as soon as one file could be removed."""
     a = assess(table(), obs(partitions=(part(1),)), Op.REWRITE_DATA_FILES, compaction(at_most=0))
-    assert a.verdict == OperationVerdict.DUE
+    assert a.reason == AssessmentReason.DRIFTED
 
 
 def test_table_scope_has_no_qualifying_partitions_measurement():
@@ -282,39 +282,39 @@ def test_small_manifests_use_the_table_property():
     )
     a = assess(table(), o, Op.REWRITE_MANIFESTS)
     assert (a.size_bytes, a.size_source) == (1024, SizeSource.TABLE_PROPERTY)
-    assert (a.measured, a.threshold, a.verdict) == (6, 5, OperationVerdict.DUE)
+    assert (a.measured, a.threshold, a.reason) == (6, 5, AssessmentReason.DRIFTED)
     assert a.measurements == (over("small_manifests", 6, 5),)
     d = assess(table(), obs(manifests=(ManifestStats(length_bytes=MIB),) * 5), Op.REWRITE_MANIFESTS)
-    assert (d.size_bytes, d.size_source, d.measured, d.verdict) == (
+    assert (d.size_bytes, d.size_source, d.measured, d.reason) == (
         8 * MIB,
         SizeSource.DEFAULT,
         5,
-        OperationVerdict.NOT_DUE,
+        AssessmentReason.AT_DESIRED_STATE,
     )
 
 
 def test_small_manifests_follow_the_target():
     """The small manifests are compared with the policy's ``at_most``."""
     o = obs(manifests=(ManifestStats(length_bytes=MIB),) * 4)
-    assert assess(table(), o, Op.REWRITE_MANIFESTS, manifests(at_most=3)).verdict == OperationVerdict.DUE
-    assert assess(table(), o, Op.REWRITE_MANIFESTS, manifests(at_most=4)).verdict == OperationVerdict.NOT_DUE
+    assert assess(table(), o, Op.REWRITE_MANIFESTS, manifests(at_most=3)).reason == AssessmentReason.DRIFTED
+    assert assess(table(), o, Op.REWRITE_MANIFESTS, manifests(at_most=4)).reason == AssessmentReason.AT_DESIRED_STATE
 
 
 def test_expirable_snapshots_over_zero_are_due():
     """Snapshot expiry is due once one snapshot falls outside the retention."""
     o = obs(snapshots=snaps(14, 14))
     a = assess(table(), o, Op.EXPIRE_SNAPSHOTS, retention(min_snapshots_to_keep=10))
-    assert (a.measured, a.threshold, a.verdict) == (4, 0, OperationVerdict.DUE)
+    assert (a.measured, a.threshold, a.reason) == (4, 0, AssessmentReason.DRIFTED)
     assert a.measurements == (over("expirable_snapshots", 4, 0),)
     b = assess(table(), o, Op.EXPIRE_SNAPSHOTS, retention(min_snapshots_to_keep=20))
-    assert (b.measured, b.verdict) == (0, OperationVerdict.NOT_DUE)
+    assert (b.measured, b.reason) == (0, AssessmentReason.AT_DESIRED_STATE)
     assert b.planned is None
 
 
 def test_expire_snapshots_not_due_without_expirable_snapshot():
     """Snapshot expiry is not due when no snapshot is old enough and outside the retained ones."""
     a = assess(table(), obs(snapshots=snaps(10, 10)), Op.EXPIRE_SNAPSHOTS)
-    assert (a.measured, a.verdict) == (0, OperationVerdict.NOT_DUE)
+    assert (a.measured, a.reason) == (0, AssessmentReason.AT_DESIRED_STATE)
 
 
 def test_assessment_and_args_agree_on_retention():
@@ -322,7 +322,7 @@ def test_assessment_and_args_agree_on_retention():
     policy = retention(min_snapshots_to_keep=None, max_snapshot_age=timedelta(days=1))
     o = obs(properties={"history.expire.min-snapshots-to-keep": "3"}, snapshots=snaps(5, 5))
     a = assess(table(), o, Op.EXPIRE_SNAPSHOTS, policy)
-    assert (a.measured, a.verdict) == (2, OperationVerdict.DUE)
+    assert (a.measured, a.reason) == (2, AssessmentReason.DRIFTED)
     assert build_maintenance_job_content(Op.EXPIRE_SNAPSHOTS, policy, o.properties, NOW) == ExpireSnapshotsJobContent(
         older_than=NOW - timedelta(days=1), retain_last=3
     )
@@ -333,7 +333,7 @@ def test_a_never_by_age_property_still_assesses_and_runs():
     policy = retention(min_snapshots_to_keep=1, max_snapshot_age=None)
     o = obs(properties={"history.expire.max-snapshot-age-ms": "9223372036854775807"}, snapshots=snaps(5, 5))
     a = assess(table(), o, Op.EXPIRE_SNAPSHOTS, policy)
-    assert (a.measured, a.verdict) == (0, OperationVerdict.NOT_DUE)
+    assert (a.measured, a.reason) == (0, AssessmentReason.AT_DESIRED_STATE)
     assert build_maintenance_job_content(Op.EXPIRE_SNAPSHOTS, policy, o.properties, NOW) == ExpireSnapshotsJobContent(
         older_than=NOW - timedelta(days=36500), retain_last=1
     )
@@ -343,13 +343,13 @@ def test_retention_age_comes_from_the_target():
     """Snapshots younger than the target's age are kept."""
     policy = retention(min_snapshots_to_keep=1, max_snapshot_age=timedelta(days=3))
     a = assess(table(), obs(snapshots=snaps(5, 5)), Op.EXPIRE_SNAPSHOTS, policy)
-    assert (a.measured, a.verdict) == (0, OperationVerdict.NOT_DUE)
+    assert (a.measured, a.reason) == (0, AssessmentReason.AT_DESIRED_STATE)
 
 
 def test_orphan_files_are_due_when_their_block_exists():
     """Orphan file removal has no target to measure: its block makes it due, the platform interval holds it back."""
     a = assess(table(), obs(), Op.REMOVE_ORPHAN_FILES)
-    assert a.verdict == OperationVerdict.DUE
+    assert a.reason == AssessmentReason.RUN_COOLDOWN_ELAPSED
     assert a.measurements == ()
     assert a.threshold is None
 
@@ -362,14 +362,14 @@ def test_orphan_files_are_due_on_the_platform_interval():
         **t.operation_states,
         Op.REMOVE_ORPHAN_FILES: OperationState(last_attempt_at=NOW - timedelta(days=8)),
     }
-    assert assess(t, obs(), Op.REMOVE_ORPHAN_FILES, cooldowns=weekly).verdict == OperationVerdict.DUE
+    assert assess(t, obs(), Op.REMOVE_ORPHAN_FILES, cooldowns=weekly).reason == AssessmentReason.RUN_COOLDOWN_ELAPSED
     t.operation_states = {
         **t.operation_states,
         Op.REMOVE_ORPHAN_FILES: OperationState(last_attempt_at=NOW - timedelta(days=6)),
     }
-    assert assess(t, obs(), Op.REMOVE_ORPHAN_FILES, cooldowns=weekly).verdict == OperationVerdict.COOLDOWN
+    assert assess(t, obs(), Op.REMOVE_ORPHAN_FILES, cooldowns=weekly).reason == AssessmentReason.IN_RUN_COOLDOWN
     daily = PLATFORM.with_changes(remove_orphan_files=timedelta(days=1))
-    assert assess(t, obs(), Op.REMOVE_ORPHAN_FILES, cooldowns=daily).verdict == OperationVerdict.DUE
+    assert assess(t, obs(), Op.REMOVE_ORPHAN_FILES, cooldowns=daily).reason == AssessmentReason.RUN_COOLDOWN_ELAPSED
 
 
 def test_cooldown_reports_next_eligible_time():
@@ -381,7 +381,7 @@ def test_cooldown_reports_next_eligible_time():
     }
     two_hours = PLATFORM.with_changes(rewrite_data_files=timedelta(hours=2))
     a = assess(t, obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES, cooldowns=two_hours)
-    assert a.verdict == OperationVerdict.COOLDOWN
+    assert a.reason == AssessmentReason.IN_RUN_COOLDOWN
     assert a.next_eligible_at == NOW + timedelta(minutes=90)
     assert a.planned is None
     assert a.measured == 10
@@ -397,10 +397,11 @@ def test_the_platform_cooldown_holds_an_operation_back():
     }
     hour = PLATFORM.with_changes(rewrite_data_files=timedelta(hours=1))
     a = assess(t, obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES, cooldowns=hour)
-    assert a.verdict == OperationVerdict.COOLDOWN
+    assert a.reason == AssessmentReason.IN_RUN_COOLDOWN
     assert a.next_eligible_at == NOW + timedelta(minutes=30)
     free = PLATFORM.with_changes(rewrite_data_files=timedelta(0))
-    assert assess(t, obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES, cooldowns=free).verdict == OperationVerdict.DUE
+    freed = assess(t, obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES, cooldowns=free)
+    assert freed.reason == AssessmentReason.DRIFTED
 
 
 def test_cooldown_backs_off_after_failures():
@@ -412,12 +413,12 @@ def test_cooldown_backs_off_after_failures():
         Op.REWRITE_DATA_FILES: OperationState(last_attempt_at=NOW - timedelta(hours=3), consecutive_failures=2),
     }
     o = obs(partitions=(part(10),))
-    assert assess(t, o, Op.REWRITE_DATA_FILES, cooldowns=hour).verdict == OperationVerdict.COOLDOWN
+    assert assess(t, o, Op.REWRITE_DATA_FILES, cooldowns=hour).reason == AssessmentReason.IN_FAILURE_BACKOFF
     t.operation_states = {
         **t.operation_states,
         Op.REWRITE_DATA_FILES: OperationState(last_attempt_at=NOW - timedelta(hours=4), consecutive_failures=2),
     }
-    assert assess(t, o, Op.REWRITE_DATA_FILES, cooldowns=hour).verdict == OperationVerdict.DUE
+    assert assess(t, o, Op.REWRITE_DATA_FILES, cooldowns=hour).reason == AssessmentReason.DRIFTED
 
 
 def test_failures_double_the_platform_cooldown_up_to_the_cap():
@@ -461,7 +462,7 @@ def test_assessment_ignores_status():
     t = table()
     t.unmanage(UNMANAGED.decided_by, NOW)
     o = obs(partitions=(part(10),))
-    assert assess(t, o, Op.REWRITE_DATA_FILES).verdict == OperationVerdict.DUE
+    assert assess(t, o, Op.REWRITE_DATA_FILES).reason == AssessmentReason.DRIFTED
 
 
 def test_plan_equals_due_operations():
@@ -477,11 +478,11 @@ def test_plan_equals_due_operations():
         snapshots=snaps(12, 11),
     )
     assessment = assess_maintenance(t, DEFAULT, o, NOW, cooldowns=PLATFORM)
-    assert [a.verdict for a in assessment.operations] == [
-        OperationVerdict.DUE,
-        OperationVerdict.COOLDOWN,
-        OperationVerdict.DUE,
-        OperationVerdict.DUE,
+    assert [a.reason for a in assessment.operations] == [
+        AssessmentReason.DRIFTED,
+        AssessmentReason.IN_RUN_COOLDOWN,
+        AssessmentReason.DRIFTED,
+        AssessmentReason.RUN_COOLDOWN_ELAPSED,
     ]
     assert [p.operation for p in assessment.plan().operations] == [
         Op.REWRITE_DATA_FILES,
@@ -511,12 +512,12 @@ def test_needs_attention_blocks_only_its_operation():
     o = obs(partitions=(part(10),), snapshots=snaps(12, 11))
     assessment = assess_maintenance(t, DEFAULT, o, NOW)
     rdf = next(a for a in assessment.operations if a.operation == Op.REWRITE_DATA_FILES)
-    assert rdf.verdict == OperationVerdict.NEEDS_ATTENTION
+    assert rdf.reason == AssessmentReason.NEEDS_MANUAL_INTERVENTION
     assert rdf.planned is None
     assert rdf.measured == 10
     assert rdf.measurements
     expire = next(a for a in assessment.operations if a.operation == Op.EXPIRE_SNAPSHOTS)
-    assert expire.verdict == OperationVerdict.DUE
+    assert expire.reason == AssessmentReason.DRIFTED
     assert Op.REWRITE_DATA_FILES not in [p.operation for p in assessment.plan().operations]
 
 
@@ -525,7 +526,7 @@ def test_needs_attention_wins_over_cooldown():
     t = _needing_attention(Op.REWRITE_DATA_FILES)
     t.record_operation_result(Op.REWRITE_DATA_FILES, False, NOW - timedelta(minutes=1))
     a = assess(t, obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES)
-    assert a.verdict == OperationVerdict.NEEDS_ATTENTION
+    assert a.reason == AssessmentReason.NEEDS_MANUAL_INTERVENTION
     assert a.next_eligible_at is None
 
 
@@ -534,7 +535,7 @@ def test_disabled_wins_over_needs_attention():
     t = _needing_attention(Op.REWRITE_DATA_FILES)
     policy = policy_with_operation(DEFAULT, Op.REWRITE_DATA_FILES, None)
     a = assess(t, obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES, policy)
-    assert a.verdict == OperationVerdict.DISABLED
+    assert a.reason == AssessmentReason.NOT_IN_POLICY
 
 
 SELECTION = PartitionSelectionSettings.platform_default()
@@ -575,17 +576,17 @@ def test_all_partitions_under_target_is_not_due():
     """With every partition under the target nothing is selected, waiting or tracked."""
     result = assess_maintenance(table(), compaction(), obs(partitions=(part(3),)), NOW)
     a = _compaction_of(result)
-    assert a.verdict == OperationVerdict.NOT_DUE
+    assert a.reason == AssessmentReason.AT_DESIRED_STATE
     assert (_measurement(a, "selected_partitions").observed, _measurement(a, "waiting_partitions").observed) == (0, 0)
-    assert result.over_target_partitions == ()
+    assert result.drifted_partitions == ()
 
 
 def test_every_partition_being_written_waits():
     """When every partition over the target is being written the compaction waits for writes."""
     o = obs(partitions=tuple(written(part(9, value=v), NOW - timedelta(seconds=30)) for v in (1, 2)))
     a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
-    assert (a.verdict, a.planned, a.next_eligible_at) == (
-        OperationVerdict.WAITING_FOR_WRITES,
+    assert (a.reason, a.planned, a.next_eligible_at) == (
+        AssessmentReason.WAITING_FOR_WRITES,
         None,
         NOW + timedelta(seconds=90),
     )
@@ -596,7 +597,7 @@ def test_some_waiting_some_selected_is_due():
     """A partition that waits does not hold back one that may run."""
     o = obs(partitions=(written(part(9, value=1), NOW - timedelta(seconds=30)), part(9, value=2)))
     a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
-    assert a.verdict == OperationVerdict.DUE
+    assert a.reason == AssessmentReason.DRIFTED
     assert (_measurement(a, "selected_partitions").observed, _measurement(a, "waiting_partitions").observed) == (1, 1)
 
 
@@ -604,7 +605,7 @@ def test_a_partition_over_target_for_an_hour_runs_while_written():
     """A partition over the target for the longest wait runs although it is still being written."""
     hot = written(part(9, value=1), NOW - timedelta(seconds=10))
     t = table()
-    t.record_over_target_partitions((OverTargetPartition(spec_id=0, values=(1,), since=NOW - timedelta(minutes=61)),))
+    t.record_over_target_partitions((DriftedPartition(spec_id=0, values=(1,), since=NOW - timedelta(minutes=61)),))
     a = _compaction_of(assess_maintenance(t, compaction(), obs(partitions=(hot,)), NOW))
     assert a.planned.partitions == (hot,)
 
@@ -615,10 +616,11 @@ def test_waiting_and_cooldown_reads_cooldown():
     t.record_operation_result(Op.REWRITE_DATA_FILES, True, NOW - timedelta(minutes=10), size=ComputeSize.S)
     o = obs(partitions=(written(part(9), NOW - timedelta(seconds=30)),))
     a = _compaction_of(assess_maintenance(t, compaction(), o, NOW))
-    assert (a.verdict, a.next_eligible_at) == (
-        OperationVerdict.COOLDOWN,
+    assert (a.reason, a.next_eligible_at) == (
+        AssessmentReason.IN_RUN_COOLDOWN,
         NOW - timedelta(minutes=10) + PLATFORM.rewrite_data_files,
     )
+    assert a.last_written_at is None
 
 
 def test_waiting_and_needs_attention_reads_needs_attention():
@@ -626,18 +628,18 @@ def test_waiting_and_needs_attention_reads_needs_attention():
     t = _needing_attention(Op.REWRITE_DATA_FILES)
     result = assess_maintenance(t, compaction(), obs(partitions=(written(part(9), NOW),)), NOW)
     a = _compaction_of(result)
-    assert (a.verdict, a.planned, a.next_eligible_at) == (OperationVerdict.NEEDS_ATTENTION, None, None)
-    assert len(result.over_target_partitions) == 1
+    assert (a.reason, a.planned, a.next_eligible_at) == (AssessmentReason.NEEDS_MANUAL_INTERVENTION, None, None)
+    assert len(result.drifted_partitions) == 1
 
 
 def test_the_assessment_returns_the_tracked_partitions():
     """The assessment keeps the since of a tracked partition and starts a new one at now."""
     t = table()
-    t.record_over_target_partitions((OverTargetPartition(spec_id=0, values=(3,), since=NOW - timedelta(hours=2)),))
+    t.record_over_target_partitions((DriftedPartition(spec_id=0, values=(3,), since=NOW - timedelta(hours=2)),))
     o = obs(partitions=(part(9, value=1), part(1, value=2), part(9, value=3)))
-    assert assess_maintenance(t, compaction(), o, NOW).over_target_partitions == (
-        OverTargetPartition(spec_id=0, values=(1,), since=NOW),
-        OverTargetPartition(spec_id=0, values=(3,), since=NOW - timedelta(hours=2)),
+    assert assess_maintenance(t, compaction(), o, NOW).drifted_partitions == (
+        DriftedPartition(spec_id=0, values=(1,), since=NOW),
+        DriftedPartition(spec_id=0, values=(3,), since=NOW - timedelta(hours=2)),
     )
 
 
@@ -646,8 +648,8 @@ def test_tracking_continues_during_cooldown():
     t = table()
     t.record_operation_result(Op.REWRITE_DATA_FILES, True, NOW - timedelta(minutes=10), size=ComputeSize.S)
     result = assess_maintenance(t, compaction(), obs(partitions=(part(9),)), NOW)
-    assert _compaction_of(result).verdict == OperationVerdict.COOLDOWN
-    assert len(result.over_target_partitions) == 1
+    assert _compaction_of(result).reason == AssessmentReason.IN_RUN_COOLDOWN
+    assert len(result.drifted_partitions) == 1
 
 
 def test_per_table_ignores_quiet_and_the_cap():
@@ -655,13 +657,13 @@ def test_per_table_ignores_quiet_and_the_cap():
     o = obs(partitions=tuple(written(part(9, value=i), NOW) for i in range(12)))
     result = assess_maintenance(table(), compaction(per=CompactionUnit.TABLE), o, NOW)
     a = _compaction_of(result)
-    assert (a.verdict, a.planned.partitions, result.over_target_partitions) == (OperationVerdict.DUE, (), ())
+    assert (a.reason, a.planned.partitions, result.drifted_partitions) == (AssessmentReason.DRIFTED, (), ())
 
 
 def test_no_compaction_block_tracks_nothing():
     """A policy without a compaction block tracks no partition."""
     policy = DEFAULT.with_changes(rewrite_data_files=None)
-    assert assess_maintenance(table(), policy, obs(partitions=(part(9),)), NOW).over_target_partitions == ()
+    assert assess_maintenance(table(), policy, obs(partitions=(part(9),)), NOW).drifted_partitions == ()
 
 
 def test_partitions_of_an_older_spec_are_selected():
@@ -690,7 +692,7 @@ def test_a_selected_unpartitioned_partition_plans_the_whole_table():
     )
     o = obs(specs=(DAY_SPEC, flat), partitions=(part(9, value=1), unpartitioned))
     a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
-    assert (a.verdict, a.planned.partitions) == (OperationVerdict.DUE, ())
+    assert (a.reason, a.planned.partitions) == (AssessmentReason.DRIFTED, ())
 
 
 def _flat(reducible: int, spec_id: int = 1) -> PartitionStats:
@@ -732,7 +734,7 @@ def test_a_selected_partition_of_an_unknown_spec_plans_the_whole_table():
     """A selected partition whose spec the observation does not list plans the whole table."""
     o = obs(partitions=(part(9, value=1), _flat(9, spec_id=7)))
     a = _compaction_of(assess_maintenance(table(), compaction(), o, NOW))
-    assert (a.verdict, a.planned.partitions) == (OperationVerdict.DUE, ())
+    assert (a.reason, a.planned.partitions) == (AssessmentReason.DRIFTED, ())
 
 
 def test_a_non_finite_partition_over_target_is_due_but_not_tracked():
@@ -740,4 +742,106 @@ def test_a_non_finite_partition_over_target_is_due_but_not_tracked():
     nan = part(9, value=float("nan"))
     result = assess_maintenance(table(), compaction(), obs(partitions=(nan,)), NOW)
     a = _compaction_of(result)
-    assert (a.verdict, a.planned.partitions, result.over_target_partitions) == (OperationVerdict.DUE, (nan,), ())
+    assert (a.reason, a.planned.partitions, result.drifted_partitions) == (AssessmentReason.DRIFTED, (nan,), ())
+
+
+# --- assessment reasons and their evidence ---
+
+
+def _with_state(op: Op, state: OperationState) -> Table:
+    t = table()
+    t.operation_states = {**t.operation_states, op: state}
+    return t
+
+
+def test_an_operation_held_after_a_success_is_in_run_cooldown():
+    """A due operation whose cooldown since its last run has not passed is in run cooldown, with that run's time."""
+    last = NOW - timedelta(minutes=30)
+    t = _with_state(Op.REWRITE_DATA_FILES, OperationState(last_attempt_at=last, consecutive_failures=0))
+    hour = PLATFORM.with_changes(rewrite_data_files=timedelta(hours=1))
+    a = assess(t, obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES, cooldowns=hour)
+    assert a.reason == AssessmentReason.IN_RUN_COOLDOWN
+    assert (a.last_run_at, a.next_eligible_at, a.consecutive_failures) == (last, last + timedelta(hours=1), 0)
+    assert not a.is_due
+
+
+def test_an_operation_held_after_failures_is_in_failure_backoff():
+    """A due operation held after failed runs is in failure backoff, with the failures and the backed-off time."""
+    last = NOW - timedelta(hours=1)
+    t = _with_state(Op.REWRITE_DATA_FILES, OperationState(last_attempt_at=last, consecutive_failures=2))
+    hour = PLATFORM.with_changes(rewrite_data_files=timedelta(hours=1))
+    a = assess(t, obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES, cooldowns=hour)
+    state = t.operation_state(Op.REWRITE_DATA_FILES)
+    assert a.reason == AssessmentReason.IN_FAILURE_BACKOFF
+    assert a.consecutive_failures == 2
+    assert a.last_run_at == last
+    assert a.next_eligible_at == last + state.effective_cooldown(hour.rewrite_data_files, hour.failure_backoff_cap)
+
+
+def test_a_failed_operation_held_by_only_its_base_cooldown_is_in_failure_backoff():
+    """With a cap below the base cooldown a failure adds no wait, and the hold still reads as failure backoff."""
+    last = NOW - timedelta(minutes=30)
+    t = _with_state(Op.REWRITE_DATA_FILES, OperationState(last_attempt_at=last, consecutive_failures=1))
+    capped = PLATFORM.with_changes(rewrite_data_files=timedelta(hours=1), failure_backoff_cap=timedelta(minutes=10))
+    a = assess(t, obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES, cooldowns=capped)
+    assert (a.reason, a.next_eligible_at) == (AssessmentReason.IN_FAILURE_BACKOFF, last + timedelta(hours=1))
+
+
+def test_remove_orphan_files_past_its_cooldown_is_run_cooldown_elapsed():
+    """Orphan file removal past its interval is due because the cooldown elapsed, and says when it last ran."""
+    last = NOW - timedelta(days=8)
+    t = _with_state(Op.REMOVE_ORPHAN_FILES, OperationState(last_attempt_at=last))
+    weekly = PLATFORM.with_changes(remove_orphan_files=timedelta(days=7))
+    a = assess(t, obs(), Op.REMOVE_ORPHAN_FILES, cooldowns=weekly)
+    assert (a.reason, a.last_run_at, a.next_eligible_at) == (AssessmentReason.RUN_COOLDOWN_ELAPSED, last, None)
+    assert a.is_due
+    assert a.planned is not None
+
+
+def test_a_drifted_table_is_drifted():
+    """A table off the desired state of an operation is drifted, due, with no run held against it."""
+    a = assess(table(), obs(partitions=(part(6),)), Op.REWRITE_DATA_FILES, compaction(per=CompactionUnit.TABLE))
+    assert (a.reason, a.is_due, a.last_run_at, a.consecutive_failures) == (AssessmentReason.DRIFTED, True, None, 0)
+    assert a.planned is not None
+
+
+def test_a_table_at_its_desired_state_is_at_desired_state():
+    """A table at the desired state of an operation is not due, and says when the operation last ran."""
+    last = NOW - timedelta(days=3)
+    t = _with_state(Op.REWRITE_DATA_FILES, OperationState(last_attempt_at=last))
+    a = assess(t, obs(partitions=(part(5),)), Op.REWRITE_DATA_FILES, compaction(per=CompactionUnit.TABLE))
+    assert (a.reason, a.is_due, a.planned, a.last_run_at) == (AssessmentReason.AT_DESIRED_STATE, False, None, last)
+
+
+def test_an_operation_missing_from_the_policy_is_not_in_policy():
+    """An operation the policy leaves out is not in policy and carries no evidence, whatever its history."""
+    state = OperationState(last_attempt_at=NOW - timedelta(minutes=5), consecutive_failures=3)
+    t = _with_state(Op.REWRITE_MANIFESTS, state)
+    a = assess(t, obs(), Op.REWRITE_MANIFESTS, policy_with_operation(DEFAULT, Op.REWRITE_MANIFESTS, None))
+    assert a.reason == AssessmentReason.NOT_IN_POLICY
+    assert (a.last_run_at, a.consecutive_failures, a.next_eligible_at, a.planned) == (None, 0, None, None)
+
+
+def test_a_marked_operation_needs_manual_intervention_with_the_marks_reason():
+    """An operation marked as needing attention needs manual intervention, and carries the mark's reason."""
+    t = _needing_attention(Op.REWRITE_DATA_FILES)
+    a = assess(t, obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES)
+    assert a.reason == AssessmentReason.NEEDS_MANUAL_INTERVENTION
+    assert a.intervention_reason == OOM_AT_L.reason
+    assert not a.is_due
+    unmarked = assess(table(), obs(partitions=(part(10),)), Op.REWRITE_DATA_FILES)
+    assert unmarked.intervention_reason is None
+
+
+def test_all_partitions_waiting_gives_the_latest_write_among_them():
+    """A compaction waiting for writes carries the latest write among the partitions it waits for."""
+    waiting = (
+        written(part(9, value=1), NOW - timedelta(seconds=50)),
+        written(part(9, value=2), NOW - timedelta(seconds=20)),
+        written(part(9, value=3), NOW - timedelta(seconds=40)),
+    )
+    a = _compaction_of(assess_maintenance(table(), compaction(), obs(partitions=waiting), NOW))
+    assert a.reason == AssessmentReason.WAITING_FOR_WRITES
+    assert a.last_written_at == max(p.last_written_at for p in waiting if p.last_written_at is not None)
+    selected = _compaction_of(assess_maintenance(table(), compaction(), obs(partitions=(part(9),)), NOW))
+    assert selected.last_written_at is None

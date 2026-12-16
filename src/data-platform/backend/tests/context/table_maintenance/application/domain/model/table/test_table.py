@@ -9,8 +9,8 @@ import pytest
 from base import InvariantViolation
 from context.table_maintenance.application.domain.model.shared import (
     ComputeSize,
+    DriftedPartition,
     MaintenanceOperation,
-    OverTargetPartition,
     PolicyTarget,
     TableId,
     TableMaintenanceRunId,
@@ -392,7 +392,7 @@ def test_a_dropped_table_refuses_set_priority():
         t.set_priority(TablePriority.P0, T1)
 
 
-EU = OverTargetPartition(spec_id=0, values=("eu",), since=T0)
+EU = DriftedPartition(spec_id=0, values=("eu",), since=T0)
 
 
 def test_recording_over_target_partitions_replaces_them():

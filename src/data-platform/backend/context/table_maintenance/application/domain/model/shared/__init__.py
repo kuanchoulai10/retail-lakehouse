@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from context.table_maintenance.application.domain.model.shared.assessment_reason import (
+    AssessmentReason,
+)
 from context.table_maintenance.application.domain.model.shared.catalog_discovery_id import CatalogDiscoveryId
 from context.table_maintenance.application.domain.model.shared.catalog_id import CatalogId
 from context.table_maintenance.application.domain.model.shared.checked_policy_name import (
@@ -9,6 +12,9 @@ from context.table_maintenance.application.domain.model.shared.checked_policy_na
 )
 from context.table_maintenance.application.domain.model.shared.compute_size import (
     ComputeSize,
+)
+from context.table_maintenance.application.domain.model.shared.drifted_partition import (
+    DriftedPartition,
 )
 from context.table_maintenance.application.domain.model.shared.maintenance_assessment import (
     MaintenanceAssessment,
@@ -43,12 +49,6 @@ from context.table_maintenance.application.domain.model.shared.non_negative_dura
 )
 from context.table_maintenance.application.domain.model.shared.operation_assessment import (
     OperationAssessment,
-)
-from context.table_maintenance.application.domain.model.shared.operation_verdict import (
-    OperationVerdict,
-)
-from context.table_maintenance.application.domain.model.shared.over_target_partition import (
-    OverTargetPartition,
 )
 from context.table_maintenance.application.domain.model.shared.partition_field_info import (
     PartitionFieldInfo,
@@ -115,9 +115,11 @@ from context.table_maintenance.application.domain.model.shared.whole_seconds imp
 )
 
 __all__ = [
+    "AssessmentReason",
     "CatalogDiscoveryId",
     "CatalogId",
     "ComputeSize",
+    "DriftedPartition",
     "MAX_AGE",
     "MAX_SNAPSHOTS_TO_KEEP",
     "MaintenanceAssessment",
@@ -130,8 +132,6 @@ __all__ = [
     "NamespaceId",
     "NonNegativeDuration",
     "OperationAssessment",
-    "OperationVerdict",
-    "OverTargetPartition",
     "PartitionFieldInfo",
     "PartitionSelection",
     "PartitionSpecInfo",
