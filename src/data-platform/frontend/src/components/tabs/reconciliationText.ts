@@ -103,8 +103,11 @@ export function reasonOrder(reason: string): number {
   return index === -1 ? REASON_ORDER.length : index;
 }
 
+// A manual run is read from what the reconciliation decided, not from what woke it: its
+// assessments are the requested operations (manually requested) and the others (not requested).
+// A skip has no assessment, so it is never a manual run, whatever woke it.
 export function isManualRun(r: TableReconciliationApiResponse): boolean {
-  return (r.wake_reasons.manual_run ?? 0) > 0;
+  return r.assessments.some((a) => a.reason === "manually_requested" || a.reason === "not_requested");
 }
 
 // The due assessments' operations, in execution order: the maintenance plan, or under a dry run

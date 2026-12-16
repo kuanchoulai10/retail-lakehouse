@@ -10,6 +10,7 @@ import {
   foldKey,
   foldText,
   headline,
+  isManualRun,
   measurementLabel,
   policyLabel,
   policyOrigin,
@@ -129,6 +130,33 @@ describe("headline", () => {
       assessments: [op({ operation: "remove_orphan_files", reason: "manually_requested", measurements: [], run_id: "mr-44" })],
     });
     expect(headline(r)).toBe("Started Remove orphan files (manual run, dry run is on)");
+  });
+
+  it("explains a manual run read from its assessments when no manual run woke it", () => {
+    const r = record({
+      dry_run: true,
+      wake_reasons: { catalog_commit: 2, schedule: 1 },
+      plan_start: "started",
+      assessments: [
+        op({ operation: "remove_orphan_files", reason: "manually_requested", measurements: [], run_id: "mr-44" }),
+        op({ operation: "rewrite_manifests", reason: "not_requested", measurements: [] }),
+      ],
+    });
+    expect(headline(r)).toBe("Started Remove orphan files (manual run, dry run is on)");
+  });
+});
+
+describe("isManualRun", () => {
+  it("is a manual run when an assessment was manually requested or not requested, whatever woke it", () => {
+    expect(isManualRun(record({ assessments: [op({ reason: "manually_requested" })] }))).toBe(true);
+    expect(isManualRun(record({ assessments: [op({ reason: "not_requested" })] }))).toBe(true);
+  });
+
+  it("is not a manual run when no assessment says so, even when a manual run woke it", () => {
+    expect(isManualRun(record({ wake_reasons: { manual_run: 1 }, assessments: [op({ reason: "drifted" })] }))).toBe(false);
+    expect(
+      isManualRun(record({ wake_reasons: { manual_run: 1 }, outcome: "skipped", skip_reason: "not_found", assessments: [] })),
+    ).toBe(false);
   });
 });
 

@@ -247,6 +247,27 @@ describe("ReconciliationsTab", () => {
     expect(within(row).getByText("Dry run")).toBeInTheDocument();
   });
 
+  it("a manual run read from its assessments under a dry run says a manual run still runs, with no Dry run badge", async () => {
+    const MANUAL_DRY_RUN: TableReconciliationApiResponse = {
+      ...quiet("rec-manual-dry", at(10, 4)),
+      dry_run: true,
+      wake_reasons: { catalog_commit: 2, schedule: 1 },
+      plan_start: "started",
+      assessments: [
+        op({ operation: "remove_orphan_files", reason: "manually_requested", run_id: RUN_ID }),
+        op({ operation: "rewrite_manifests", reason: "not_requested" }),
+      ],
+    };
+    stubList([MANUAL_DRY_RUN]);
+    const user = userEvent.setup();
+    renderTab();
+    const row = await screen.findByRole("button", { name: /Started Remove orphan files \(manual run, dry run is on\)/ });
+    expect(within(row).queryByText("Dry run")).not.toBeInTheDocument();
+    const dialog = await openDrawer(user, /Started Remove orphan files/);
+    expect(within(dialog).getByText(/dry run is on; a manual run still runs/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/nothing was started/)).not.toBeInTheDocument();
+  });
+
   it("names the main wake reason and the time on each line", async () => {
     renderTab();
     expect(await screen.findByRole("button", { name: /Started Rewrite data files.*Catalog commit × 3 at 10:42/ })).toBeInTheDocument();
