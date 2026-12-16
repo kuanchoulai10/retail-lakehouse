@@ -65,6 +65,13 @@ class GetPlatformSettingsService(GetPlatformSettingsUseCase):
                             _SECONDS,
                             "Each failure of an operation doubles its cooldown, up to this limit.",
                         ),
+                        _item(
+                            "maintenance_reconciliation_retention_seconds",
+                            "Reconciliation retention",
+                            settings.reconciliation_retention_seconds,
+                            _SECONDS,
+                            "How long a table's reconciliations are kept; its latest one is always kept.",
+                        ),
                     ),
                 ),
                 GetPlatformSettingsUseCaseOutput.Group(

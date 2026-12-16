@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from bootstrap.container.use_cases import UseCases
@@ -85,6 +85,9 @@ if TYPE_CHECKING:
     )
 
 
+_DEFAULT_RECONCILIATION_RETENTION = timedelta(days=1)
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -98,13 +101,15 @@ def build_use_cases(
     size_memory: Mapping[ComputeSize, SizeMemory] | None = None,
     cooldowns: OperationCooldowns = DEFAULT_OPERATION_COOLDOWNS,
     partition_selection: PartitionSelectionSettings = DEFAULT_PARTITION_SELECTION_SETTINGS,
+    reconciliation_retention: timedelta = _DEFAULT_RECONCILIATION_RETENTION,
 ) -> UseCases:
     """Build every application service on the given repositories and gateways.
 
     ``size_memory`` is the memory each compute size runs with; without it no operation is ever
     stepped down to a smaller size. ``cooldowns`` are the cooldown of each operation and the cap where
     the doubling of a failing operation's cooldown stops. ``partition_selection`` is how a scheduled compaction
-    chooses the partitions of one job. ``platform_settings`` are the values the platform settings page lists;
+    chooses the partitions of one job. ``reconciliation_retention`` is how long a table's
+    reconciliations are kept. ``platform_settings`` are the values the platform settings page lists;
     every caller gives them, so none shows defaults by accident.
     """
     tables = repos.tables
@@ -217,6 +222,7 @@ def build_use_cases(
             metrics_store=repos.table_metrics,
             cooldowns=cooldowns,
             partition_selection=partition_selection,
+            retention=reconciliation_retention,
         ),
         get_platform_settings=GetPlatformSettingsService(platform_settings),
         get_table_reconciliation=GetTableReconciliationService(reconciliations, policies),

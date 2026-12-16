@@ -542,6 +542,29 @@ def test_a_selected_spec_without_partition_fields_compacts_the_whole_table(plann
     assert (compaction.operation, _selected(compaction)) == ("rewrite_data_files", [])
 
 
+def test_each_save_purges_by_the_configured_retention(tables_repo, catalog, resolve_applicable_policy, now):
+    """With a retention of one hour a 2 h old reconciliation that is not the latest is gone and the latest stays."""
+    reconciliations = InMemoryTableReconciliationsRepo()
+    service = reconcile_service_on_fakes(
+        tables_repo,
+        catalog,
+        resolve_applicable_policy,
+        reconciliations_repo=reconciliations,
+        retention=timedelta(hours=1),
+    )
+    _table(tables_repo, now)
+    _three_regions(catalog, now)
+    old = saved_reconciliation(
+        reconciliations,
+        reconciliation_id="rc-00000000000000000000000900",
+        table_uuid="u-1",
+        reconciled_at=now - timedelta(hours=2),
+    )
+    _plan(service, now)
+    assert reconciliations.get(old.id) is None
+    assert _latest(reconciliations).reconciled_at == now
+
+
 def test_the_plan_uses_the_injected_selection(tables_repo, catalog, resolve_applicable_policy, now):
     """The plan assesses with the partition selection it was given."""
     free = reconcile_service_on_fakes(
@@ -1512,19 +1535,19 @@ def test_reconcile_still_writes_the_last_commit_narrowly(planner, tables_repo, c
 
 
 def test_each_save_purges_the_tables_expired_reconciliations(planner, tables_repo, catalog, now, reconciliations):
-    """A save deletes this table's reconciliations older than thirty days, and leaves other tables' alone."""
+    """A save deletes this table's reconciliations older than the default one day, and leaves other tables' alone."""
     saved_reconciliation(
         reconciliations,
         reconciliation_id="rc-00000000000000000000000ex1",
         table_uuid="u-1",
-        reconciled_at=now - timedelta(days=31),
+        reconciled_at=now - timedelta(hours=25),
         run_ids={},
     )
     saved_reconciliation(
         reconciliations,
         reconciliation_id="rc-00000000000000000000000ke2",
         table_uuid="u-1",
-        reconciled_at=now - timedelta(days=29),
+        reconciled_at=now - timedelta(hours=23),
         run_ids={},
     )
     saved_reconciliation(

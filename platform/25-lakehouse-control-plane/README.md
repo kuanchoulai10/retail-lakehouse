@@ -140,6 +140,7 @@ A manual run on a table whose run is in flight does not start a second one: it r
 | `maintenance_compaction_partitions_per_job` | `maintenance.partitionSelection.partitionsPerJob` | 10 | The most partitions one scheduled compaction rewrites; those over the target for the longest wait go first, oldest first, then the most reducible first |
 | `maintenance_compaction_quiet_seconds` | `maintenance.partitionSelection.quietSeconds` | 120 | How long after its last write a partition waits before it is compacted; 0 never waits |
 | `maintenance_compaction_max_quiet_wait_seconds` | `maintenance.partitionSelection.maxQuietWaitSeconds` | 3600 | How long a partition over the target may keep waiting for quiet before it is compacted anyway; a partition over the target this long also goes first under the per-job cap, oldest first; 0 means nothing waits |
+| `maintenance_reconciliation_retention_seconds` | `maintenance.reconciliationRetentionSeconds` | 86400 | How long a table's reconciliations are kept; each save purges the table's older ones, and its latest is always kept |
 | `maintenance_failure_backoff_cap_seconds` | `maintenance.failureBackoffCapSeconds` | 86400 | The longest wait after repeated failures; each consecutive failure doubles the operation's cooldown up to it |
 
 ## Temporal workflows

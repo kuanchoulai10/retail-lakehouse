@@ -12,7 +12,7 @@ class PlatformSettings(ValueObject):
     Each field is one setting a person may want to look up: how long and how often a maintenance
     operation is attempted and how long an attempt may wait in its queue, the Spark size of each
     compute size, the cooldown of each operation and how far it backs off after a failure, and how
-    often discovery scans.
+    often discovery scans, and how long a table's reconciliations are kept.
     Durations are in seconds. The composition root fills it from the settings it chose to show;
     nothing else about the deployment is here.
     """
@@ -30,3 +30,4 @@ class PlatformSettings(ValueObject):
     compaction_partitions_per_job: int
     compaction_quiet_seconds: int
     compaction_max_quiet_wait_seconds: int
+    reconciliation_retention_seconds: int

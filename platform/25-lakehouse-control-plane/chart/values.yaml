@@ -228,6 +228,7 @@ maintenance:
     expireSnapshotsSeconds: 21600
     removeOrphanFilesIntervalSeconds: 604800
   failureBackoffCapSeconds: 86400
+  reconciliationRetentionSeconds: 86400
   partitionSelection:
     partitionsPerJob: 10
     quietSeconds: 120

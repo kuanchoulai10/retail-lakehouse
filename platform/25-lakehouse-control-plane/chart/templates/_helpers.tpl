@@ -99,6 +99,7 @@ maintenance discovery spark
     "max_attempts" $jobs.limits.maxAttempts
     "queue_wait_limit_seconds" $jobs.limits.queueWaitLimitSeconds
     "failure_backoff_cap_seconds" $maintenance.failureBackoffCapSeconds
+    "reconciliation_retention_seconds" $maintenance.reconciliationRetentionSeconds
     "rewrite_data_files_cooldown_seconds" $maintenance.cooldowns.rewriteDataFilesSeconds
     "rewrite_manifests_cooldown_seconds" $maintenance.cooldowns.rewriteManifestsSeconds
     "expire_snapshots_cooldown_seconds" $maintenance.cooldowns.expireSnapshotsSeconds

@@ -22,6 +22,7 @@ WHITELIST = {
     "compaction_partitions_per_job",
     "compaction_quiet_seconds",
     "compaction_max_quiet_wait_seconds",
+    "reconciliation_retention_seconds",
 }
 SECRETS = ("s3cr3t-pass", "AKIDSECRET", "SKSECRET", "root:cat4log", "kafka-user")
 
@@ -134,3 +135,11 @@ def test_platform_settings_come_from_the_maintenance_block():
     settings = build_platform_settings(sqlite_settings(maintenance={"compaction_quiet_seconds": 61}))
 
     assert settings.compaction_quiet_seconds == 61
+
+
+def test_platform_settings_show_the_reconciliation_retention():
+    """The retention is one day by default and shown as the deployment sets it."""
+    assert build_platform_settings(sqlite_settings()).reconciliation_retention_seconds == 86400
+    settings = build_platform_settings(sqlite_settings(maintenance={"reconciliation_retention_seconds": 7200}))
+
+    assert settings.reconciliation_retention_seconds == 7200

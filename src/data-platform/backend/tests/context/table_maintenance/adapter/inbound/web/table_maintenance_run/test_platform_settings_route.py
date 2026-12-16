@@ -139,6 +139,7 @@ def test_platform_settings_route_lists_partition_selection():
         compaction_partitions_per_job=10,
         compaction_quiet_seconds=120,
         compaction_max_quiet_wait_seconds=3600,
+        reconciliation_retention_seconds=86400,
     )
 
     response = build_client(get_platform_settings=GetPlatformSettingsService(settings)).get("/v1/platform-settings")
@@ -155,4 +156,7 @@ def test_platform_settings_route_lists_partition_selection():
         ("maintenance_compaction_partitions_per_job", 10, "partitions"),
         ("maintenance_compaction_quiet_seconds", 120, "seconds"),
         ("maintenance_compaction_max_quiet_wait_seconds", 3600, "seconds"),
+    ]
+    assert ("maintenance_reconciliation_retention_seconds", 86400, "seconds") in [
+        (i["key"], i["value"], i["unit"]) for i in groups[2]["items"]
     ]

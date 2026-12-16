@@ -70,7 +70,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_RETENTION = timedelta(days=30)
+_DEFAULT_RETENTION = timedelta(days=1)
 
 
 class ReconcileTableService(ReconcileTableUseCase):
@@ -86,12 +86,14 @@ class ReconcileTableService(ReconcileTableUseCase):
         metrics_store: TableMetricsStore,
         cooldowns: OperationCooldowns = DEFAULT_OPERATION_COOLDOWNS,
         partition_selection: PartitionSelectionSettings = DEFAULT_PARTITION_SELECTION_SETTINGS,
+        retention: timedelta = _DEFAULT_RETENTION,
     ) -> None:
         """Bind the repos, the catalog gateway, the applicable policy resolution and the metrics store.
 
         ``cooldowns`` are the platform's cooldown of each operation and the cap where the doubling
         of a failing operation's cooldown stops. ``partition_selection`` is how many partitions a
-        compaction job takes and how long a partition waits after a write.
+        compaction job takes and how long a partition waits after a write. ``retention`` is how long a
+        table's reconciliations are kept; each save deletes the older ones, the latest never.
         """
         self._tables_repo = tables_repo
         self._catalog_gateway = catalog_gateway
@@ -100,6 +102,7 @@ class ReconcileTableService(ReconcileTableUseCase):
         self._metrics_store = metrics_store
         self._cooldowns = cooldowns
         self._partition_selection = partition_selection
+        self._retention = retention
 
     def execute(self, request: ReconcileTableUseCaseInput) -> ReconcileTableUseCaseOutput:
         """Reconcile the table, save the reconciliation and return its maintenance plan.
@@ -164,7 +167,7 @@ class ReconcileTableService(ReconcileTableUseCase):
                 partition_selection=self._partition_selection,
             )
             self._reconciliations_repo.save(reconciled.reconciliation)
-            self._reconciliations_repo.delete_expired(table.id, request.now - _RETENTION)
+            self._reconciliations_repo.delete_expired(table.id, request.now - self._retention)
             return self._render(
                 table,
                 applied,

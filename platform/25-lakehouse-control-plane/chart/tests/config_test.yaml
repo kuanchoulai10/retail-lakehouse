@@ -37,6 +37,7 @@ tests:
               failure_backoff_cap_seconds: 86400
               max_attempts: 3
               queue_wait_limit_seconds: 86400
+              reconciliation_retention_seconds: 86400
               remove_orphan_files_interval_seconds: 604800
               rewrite_data_files_cooldown_seconds: 3600
               rewrite_manifests_cooldown_seconds: 21600
@@ -112,6 +113,7 @@ tests:
               failure_backoff_cap_seconds: 86400
               max_attempts: 3
               queue_wait_limit_seconds: 86400
+              reconciliation_retention_seconds: 86400
               remove_orphan_files_interval_seconds: 604800
               rewrite_data_files_cooldown_seconds: 3600
               rewrite_manifests_cooldown_seconds: 21600
@@ -205,6 +207,7 @@ tests:
       maintenance.cooldowns.expireSnapshotsSeconds: 21602
       maintenance.cooldowns.removeOrphanFilesIntervalSeconds: 604801
       maintenance.failureBackoffCapSeconds: 86401
+      maintenance.reconciliationRetentionSeconds: 86403
       maintenance.partitionSelection.partitionsPerJob: 12
       maintenance.partitionSelection.quietSeconds: 121
       maintenance.partitionSelection.maxQuietWaitSeconds: 3601
@@ -252,6 +255,7 @@ tests:
               failure_backoff_cap_seconds: 86401
               max_attempts: 4
               queue_wait_limit_seconds: 86402
+              reconciliation_retention_seconds: 86403
               remove_orphan_files_interval_seconds: 604801
               rewrite_data_files_cooldown_seconds: 3601
               rewrite_manifests_cooldown_seconds: 21601

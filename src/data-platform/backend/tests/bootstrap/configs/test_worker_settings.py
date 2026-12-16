@@ -357,6 +357,27 @@ def test_negative_quiet_is_refused(monkeypatch: pytest.MonkeyPatch, name: str):
         WorkerSettings()
 
 
+def test_reconciliation_retention_defaults_to_one_day():
+    """Reconciliations are kept for one day unless the deployment says otherwise."""
+    assert WorkerSettings().maintenance.reconciliation_retention_seconds == 86400
+
+
+def test_reconciliation_retention_reads_its_env(monkeypatch: pytest.MonkeyPatch):
+    """The retention is read from GLAC_MAINTENANCE__RECONCILIATION_RETENTION_SECONDS."""
+    monkeypatch.setenv("GLAC_MAINTENANCE__RECONCILIATION_RETENTION_SECONDS", "3600")
+
+    assert WorkerSettings().maintenance.reconciliation_retention_seconds == 3600
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_reconciliation_retention_must_be_positive(monkeypatch: pytest.MonkeyPatch, value: str):
+    """A retention of zero would purge every reconciliation but the latest at once, so it is refused."""
+    monkeypatch.setenv("GLAC_MAINTENANCE__RECONCILIATION_RETENTION_SECONDS", value)
+
+    with pytest.raises(ValueError, match=r"maintenance\.reconciliation_retention_seconds"):
+        WorkerSettings()
+
+
 def test_partition_selection_defaults_match_the_domain_defaults():
     """The settings repeat the platform default selection (configs may not import a context), so they must agree."""
     settings, default = WorkerSettings(), PartitionSelectionSettings.platform_default()

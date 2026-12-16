@@ -8,7 +8,7 @@ from bootstrap.configs.settings_block import SettingsBlock
 
 
 class MaintenanceSettings(SettingsBlock):
-    """How maintenance attempts run, retry and wait, and how a scheduled compaction picks its partitions.
+    """How maintenance attempts run, retry and wait, how a scheduled compaction picks its partitions, and retention.
 
     The API's platform settings page shows these values, so the API and the worker must be given the same.
     """
@@ -24,3 +24,4 @@ class MaintenanceSettings(SettingsBlock):
     compaction_partitions_per_job: int = Field(default=10, ge=1, le=1000)
     compaction_quiet_seconds: int = Field(default=120, ge=0)
     compaction_max_quiet_wait_seconds: int = Field(default=3600, ge=0)
+    reconciliation_retention_seconds: int = Field(default=86400, ge=1)

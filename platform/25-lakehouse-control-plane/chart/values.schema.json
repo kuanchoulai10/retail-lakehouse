@@ -884,6 +884,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "reconciliationRetentionSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
         "partitionSelection": {
           "type": "object",
           "additionalProperties": false,

@@ -219,6 +219,25 @@ def test_the_planner_is_given_the_partition_selection():
         assert planner._partition_selection == expected  # noqa: SLF001
 
 
+def test_the_planner_is_given_the_reconciliation_retention():
+    """The planner keeps reconciliations for the retention build_use_cases is given, one day otherwise."""
+    built = build_use_cases(
+        build_repositories(sqlite_engine()),
+        fake_gateways(),
+        clock=lambda: NOW,
+        platform_settings=platform_settings(),
+        reconciliation_retention=timedelta(hours=3),
+    )
+    default = build_use_cases(
+        build_repositories(sqlite_engine()), fake_gateways(), clock=lambda: NOW, platform_settings=platform_settings()
+    )
+
+    for use_cases, expected in ((built, timedelta(hours=3)), (default, timedelta(days=1))):
+        planner = use_cases.reconcile_table
+        assert isinstance(planner, ReconcileTableService)
+        assert planner._retention == expected  # noqa: SLF001
+
+
 def test_the_platform_settings_are_required():
     """No caller can build the use cases without saying which values the platform settings show."""
     build = cast("Any", build_use_cases)

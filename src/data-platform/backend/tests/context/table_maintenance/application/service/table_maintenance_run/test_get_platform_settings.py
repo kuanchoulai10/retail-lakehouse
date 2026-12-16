@@ -41,6 +41,7 @@ def _settings(**changes: Any) -> PlatformSettings:  # noqa: ANN401
         "compaction_partitions_per_job": 10,
         "compaction_quiet_seconds": 120,
         "compaction_max_quiet_wait_seconds": 3600,
+        "reconciliation_retention_seconds": 86400,
     }
     return PlatformSettings(**{**values, **changes})
 
@@ -110,6 +111,7 @@ def test_platform_settings_list_the_cooldowns():
         ("maintenance_expire_snapshots_cooldown_seconds", "Expire snapshots cooldown", 180, "seconds"),
         ("maintenance_remove_orphan_files_interval_seconds", "Orphan file removal interval", 240, "seconds"),
         ("maintenance_failure_backoff_cap_seconds", "Failure backoff cap", 3600, "seconds"),
+        ("maintenance_reconciliation_retention_seconds", "Reconciliation retention", 86400, "seconds"),
     ]
     assert [i.description for i in output.groups[2].items][:4] == [
         "The least time between two runs of rewrite data files on one table.",
@@ -228,3 +230,10 @@ def test_the_attempt_limits_say_what_the_queue_wait_counts_toward():
         "How long one attempt may wait in its Volcano queue before it is stopped; its operation then waits for the "
         "next plan."
     )
+
+
+def test_the_reconciliation_retention_follows_the_settings():
+    """A changed retention shows as the changed value."""
+    values = _values(_output(reconciliation_retention_seconds=7200))
+
+    assert values["maintenance_reconciliation_retention_seconds"] == 7200

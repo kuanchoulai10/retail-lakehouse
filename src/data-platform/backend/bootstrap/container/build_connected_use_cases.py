@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
 from bootstrap.container.build_catalog_factory import build_catalog_factory
@@ -60,5 +61,6 @@ def build_connected_use_cases(
         size_memory=build_size_memory(settings.spark),
         cooldowns=build_operation_cooldowns(settings.maintenance),
         partition_selection=build_partition_selection_settings(settings.maintenance),
+        reconciliation_retention=timedelta(seconds=settings.maintenance.reconciliation_retention_seconds),
         platform_settings=build_platform_settings(settings),
     )

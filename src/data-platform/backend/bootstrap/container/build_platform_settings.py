@@ -39,6 +39,7 @@ def build_platform_settings(settings: ServiceSettings) -> PlatformSettings:
         compaction_partitions_per_job=settings.maintenance.compaction_partitions_per_job,
         compaction_quiet_seconds=settings.maintenance.compaction_quiet_seconds,
         compaction_max_quiet_wait_seconds=settings.maintenance.compaction_max_quiet_wait_seconds,
+        reconciliation_retention_seconds=settings.maintenance.reconciliation_retention_seconds,
     )
 
 

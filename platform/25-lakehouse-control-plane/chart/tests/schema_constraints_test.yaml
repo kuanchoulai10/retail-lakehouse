@@ -271,6 +271,12 @@ tests:
   asserts:
   - failedTemplate:
       errorPattern: 'at ''/maintenance/failureBackoffCapSeconds'': minimum: got -1'
+- it: maintenance.reconciliationRetentionSeconds is not below its minimum
+  set:
+    maintenance.reconciliationRetentionSeconds: 0
+  asserts:
+  - failedTemplate:
+      errorPattern: 'at ''/maintenance/reconciliationRetentionSeconds'': minimum: got 0'
 - it: maintenance.partitionSelection.partitionsPerJob is not below its minimum
   set:
     maintenance.partitionSelection.partitionsPerJob: 0
